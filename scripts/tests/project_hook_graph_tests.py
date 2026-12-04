@@ -22,6 +22,8 @@ class ProjectHookGraphTests(unittest.TestCase):
             root = Path(directory) / "project"
             shared = Path(directory) / "shared"
             cache = Path(directory) / "cache"
+            shared.mkdir()
+            cache.mkdir()
             (root / ".infra").mkdir(parents=True)
             (root / "scripts").mkdir()
             shutil.copy(HOOK, root / ".infra/project-ci-check.local.sh")
