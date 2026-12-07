@@ -6,7 +6,7 @@ rust-version = "1.94"
 publish = false
 
 [dependencies]
-qubit-event-bus = { path = "../.." }
-qubit-operation = "=0.3.1"
+qubit-event-bus = { path = "../..", version = "^0.21" }
+qubit-operation = "^0.3"
 
 [workspace]
