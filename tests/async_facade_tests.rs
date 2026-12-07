@@ -4684,6 +4684,10 @@ fn test_async_dead_letter_record_survives_handler_error_display_panic() {
     assert_eq!(original_event_id, "event-test");
     assert_eq!(subscriber_id, "panic-handler");
     assert_eq!(spi.operation_log().iter().filter(|call| **call == "publish").count(), 1);
+    let settlement_deadline = std::time::Instant::now() + Duration::from_secs(2);
+    while spi.settlement_count() == 0 && std::time::Instant::now() < settlement_deadline {
+        std::thread::sleep(Duration::from_millis(2));
+    }
     assert!(spi.settlement_dispositions().contains(&DeliveryDisposition::Reject));
     let _ = block_on(bus.shutdown(ShutdownMode::Immediate)).expect("shutdown");
     source_run.unwrap().join().unwrap().unwrap();
