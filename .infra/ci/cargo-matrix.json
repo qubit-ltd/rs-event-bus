@@ -24,6 +24,18 @@
       "commands": ["check", "test", "doc"],
       "defaultFeatures": false,
       "features": ["discovery", "conformance"]
+    },
+    {
+      "name": "documentation-consumer",
+      "commands": ["test"],
+      "manifestPath": "tests/fixtures/documentation_consumer/Cargo.toml",
+      "os": ["linux"]
+    },
+    {
+      "name": "discovery-consumer",
+      "commands": ["test"],
+      "manifestPath": "tests/fixtures/discovery_consumer/Cargo.toml",
+      "os": ["linux"]
     }
   ]
 }

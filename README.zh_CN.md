@@ -214,9 +214,6 @@ cargo test --all-features
 # 运行项目 CI 检查
 ./.infra/bin/ci-check.sh
 
-# 本 crate 项目检查
-./scripts/project-ci-check.sh
-
 # 仅运行文档检查，要求已准备好环境
 package_list=$(mktemp)
 cargo package --list --locked --allow-dirty > "$package_list"
@@ -228,7 +225,7 @@ rm -f "$package_list"
 ./.infra/bin/coverage.sh
 ```
 
-`./.infra/bin/ci-check.sh` 和 `./scripts/project-ci-check.sh` 都要求 Python 3.11 或更新版本。这是项目 hook 的环境要求，与旧版 Redis/task 兼容性命令支持 Python 3.10 是两回事；给旧命令添加 `--execution-services-root` 后，也需要 Python 3.11 或更新版本。
+`./.infra/bin/ci-check.sh` 要求 Python 3.11 或更新版本。这个要求与旧版 Redis/task 兼容性命令支持 Python 3.10 是两回事；给旧命令添加 `--execution-services-root` 后，也需要 Python 3.11 或更新版本。
 
 ## 许可证
 

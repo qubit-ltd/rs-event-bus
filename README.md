@@ -219,9 +219,6 @@ cargo test --all-features
 # Project CI checks
 ./.infra/bin/ci-check.sh
 
-# Project-specific checks for this crate
-./scripts/project-ci-check.sh
-
 # Documentation checks only, with an already prepared environment
 package_list=$(mktemp)
 cargo package --list --locked --allow-dirty > "$package_list"
@@ -233,7 +230,7 @@ rm -f "$package_list"
 ./.infra/bin/coverage.sh
 ```
 
-Both `./.infra/bin/ci-check.sh` and `./scripts/project-ci-check.sh` require Python 3.11 or newer. This project-hook requirement is separate from the legacy Redis/task compatibility command, which supports Python 3.10; adding `--execution-services-root` to that command requires Python 3.11 or newer.
+`./.infra/bin/ci-check.sh` requires Python 3.11 or newer. This requirement is separate from the legacy Redis/task compatibility command, which supports Python 3.10; adding `--execution-services-root` to that command requires Python 3.11 or newer.
 
 ## License
 
