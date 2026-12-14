@@ -40,7 +40,7 @@
     },
     ".infra/bin/prepare-pinned-rs-atomic.sh": {
       "executable": true,
-      "sha256": "1293291c60bc9819648b9dab320ea8c198246a64a8c7cfef57184510c085fbb5"
+      "sha256": "cd4dae7a65a92468990413be8f3300558a03ac1071ab7cbf5d14e66d4fddc7a7"
     },
     ".infra/bin/rust-style-review.sh": {
       "executable": true,
