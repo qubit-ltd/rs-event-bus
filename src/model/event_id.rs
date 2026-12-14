@@ -97,7 +97,8 @@ impl EventId {
         F: FnOnce() -> Result<String, IdGenerationError>,
     {
         let value = generator().map_err(EventIdGenerationError::new)?;
-        // UUID v4 has a fixed, valid representation under EventId's portable rules.
+        // UUID v4 has a fixed, valid representation under EventId's portable
+        // rules.
         Ok(Self(value.into_boxed_str()))
     }
 }

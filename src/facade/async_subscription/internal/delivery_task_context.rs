@@ -154,8 +154,9 @@ impl<T: Send + Sync + 'static> DeliveryTaskContext<T> {
         let handler: SharedAsyncCallback<T> = share_async_callback(move |delivery| {
             if cancellation.as_ref().is_some_and(|token| token.is_cancelled()) || !signals.admit_handler() {
                 rejected.store(true);
-                // The owner observes denial in this same poll and drops the chain.
-                // No synthetic success or failure reaches middleware or failure policy.
+                // The owner observes denial in this same poll and drops the
+                // chain. No synthetic success or failure reaches middleware or
+                // failure policy.
                 return Box::pin(pending_future());
             }
             handler(delivery)

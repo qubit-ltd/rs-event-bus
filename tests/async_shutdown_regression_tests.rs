@@ -100,7 +100,8 @@ impl WakerReentryProbe {
 }
 
 unsafe fn clone_reentry_probe(pointer: *const ()) -> RawWaker {
-    // SAFETY: Every pointer handed to this vtable owns one Arc<WakerReentryProbe>.
+    // SAFETY: Every pointer handed to this vtable owns one
+    // Arc<WakerReentryProbe>.
     let probe = unsafe { &*pointer.cast::<WakerReentryProbe>() };
     if matches!(probe.edge, CallbackEdge::Clone) {
         probe.invoke();

@@ -214,10 +214,12 @@ mod tests {
     }
 
     unsafe fn clone_probe(pointer: *const ()) -> RawWaker {
-        // SAFETY: The vtable pointer always originates from an Arc<CloneDropProbe>.
+        // SAFETY: The vtable pointer always originates from an
+        // Arc<CloneDropProbe>.
         let probe = unsafe { &*pointer.cast::<CloneDropProbe>() };
         assert_registry_unlocked(probe);
-        // SAFETY: This creates exactly one owned Arc reference for the cloned waker.
+        // SAFETY: This creates exactly one owned Arc reference for the cloned
+        // waker.
         unsafe { Arc::<CloneDropProbe>::increment_strong_count(pointer.cast()) };
         RawWaker::new(pointer, &PROBE_VTABLE)
     }
@@ -339,7 +341,8 @@ mod tests {
     }
 
     unsafe fn clone_and_notify(pointer: *const ()) -> RawWaker {
-        // SAFETY: The vtable pointer always originates from an Arc<NotifyDuringClone>.
+        // SAFETY: The vtable pointer always originates from an
+        // Arc<NotifyDuringClone>.
         let probe = unsafe { &*pointer.cast::<NotifyDuringClone>() };
         if let Some(signal) = probe.signal.upgrade() {
             signal.notify();

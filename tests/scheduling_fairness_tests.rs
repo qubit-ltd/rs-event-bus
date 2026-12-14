@@ -114,7 +114,8 @@ fn assert_hot_lane_does_not_block_independent_handler(two_subscriptions: bool) {
         cleanup.push(subscription);
     }
     let _cancel_on_unwind = CancelOnDrop(cleanup);
-    // Declared after the bus, this guard releases A0 even if an assertion unwinds.
+    // Declared after the bus, this guard releases A0 even if an assertion
+    // unwinds.
     let _release_on_unwind = blocked.release_on_drop();
     publish(&bus, "hot", "A0", "A");
     assert!(barrier.wait(1), "A0 enters handler at explicit startup barrier");
@@ -126,7 +127,8 @@ fn assert_hot_lane_does_not_block_independent_handler(two_subscriptions: bool) {
         publish(&bus, if two_subscriptions { "independent" } else { "hot" }, "B0", "B");
     }
     let independent_entered = received_hot && entered_rx.recv_timeout(Duration::from_secs(2)).is_ok();
-    // Release before joining: failure cannot deadlock on the still-running handler.
+    // Release before joining: failure cannot deadlock on the still-running
+    // handler.
     blocked.release();
     hot_subscription.cancel().expect("hot cleanup");
     if let Some(subscription) = independent_subscription.as_ref() {

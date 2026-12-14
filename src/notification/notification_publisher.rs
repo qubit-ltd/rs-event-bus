@@ -255,7 +255,8 @@ impl<T: Send + Sync + 'static> NotificationPublisher<T> {
             .spawn(move || {
                 let mut completion = WorkerCompletionGuard::new(worker_state, worker_stats.clone());
                 // The move closure owns every user-controlled resource so both
-                // normal cleanup and unwind cleanup remain inside this boundary.
+                // normal cleanup and unwind cleanup remain inside this
+                // boundary.
                 let result = catch_unwind(AssertUnwindSafe(move || {
                     while let Ok(entry) = receiver.recv() {
                         let QueuedNotification { payload, reservation } = entry;

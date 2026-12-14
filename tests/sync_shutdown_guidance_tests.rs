@@ -116,7 +116,8 @@ fn run_blocked_local_cancel_scenario() {
     });
     let remained_blocked = cancelled_rx.recv_timeout(Duration::from_millis(100)).is_err();
 
-    // Always release the handler before assertions and before joining the caller.
+    // Always release the handler before assertions and before joining the
+    // caller.
     let _ = release_tx.send(());
     let cancel_result = cancelled_rx.recv_timeout(Duration::from_secs(2));
     canceller.join().expect("cancel thread exits");

@@ -317,7 +317,8 @@ fn dead_letter_request_for_marker_limit_test() -> (
     envelope.set_system_header(DEAD_LETTER_HEADER, DEAD_LETTER_HEADER_VALUE);
     let options = PublishOptions::builder()
         .interceptor(|mut envelope: EventEnvelope<String>| {
-            // Simulate replacing an envelope and dropping its facade-owned marker.
+            // Simulate replacing an envelope and dropping its facade-owned
+            // marker.
             envelope.headers.remove(DEAD_LETTER_HEADER);
             Ok(Some(envelope))
         })

@@ -973,8 +973,8 @@ fn test_sync_claimed_receive_clock_panic_releases_lease_and_finishes_owner() {
         let subscription = bus
             .subscribe(SubscribeRequest::new("panic", topic.clone()).expect("request"), |_| {})
             .expect("subscribe");
-        // Wait for the failure before cancellation, ensuring the claimed lease path
-        // ran.
+        // Wait for the failure before cancellation, ensuring the claimed lease
+        // path ran.
         let deadline = Instant::now() + Duration::from_secs(5);
         while subscription.terminal_failure().is_none() && Instant::now() < deadline {
             thread::sleep(Duration::from_millis(1));

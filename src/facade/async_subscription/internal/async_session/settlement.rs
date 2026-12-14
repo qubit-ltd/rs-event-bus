@@ -238,7 +238,8 @@ impl<T: Send + Sync + 'static> AsyncSession<T> {
                         "settle",
                         Some(self.subscriber_id.as_str()),
                     ));
-                    // Preserve the selected token borrow while collecting task completions.
+                    // Preserve the selected token borrow while collecting task
+                    // completions.
 
                     poll_fn(|cx| {
                         let mut cursor = 0;

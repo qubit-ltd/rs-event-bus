@@ -102,7 +102,8 @@ impl<T: Send + Sync + 'static> AsyncSession<T> {
         control: &AsyncSubscriptionControl<T>,
     ) -> Result<(), Arc<SubscriptionCloseFailure>> {
         // The run-loop signal registrations are dropped before its caller
-        // reaches this cleanup phase, so this repeated stop has no waiter to wake.
+        // reaches this cleanup phase, so this repeated stop has no waiter to
+        // wake.
         self.signals.stop(ShutdownMode::Immediate);
         self.inner.scheduler.stop_subscription(self.id);
         self.inner.notify_scheduler();

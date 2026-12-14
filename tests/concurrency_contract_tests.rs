@@ -108,7 +108,8 @@ mod local_spi_contract {
     #[test]
     fn test_publish_cancel_shutdown_snapshot_contract() {
         // Each iteration starts the publisher and lifecycle operation together;
-        // neither branch assumes when the provider captures the target snapshot.
+        // neither branch assumes when the provider captures the target
+        // snapshot.
         for iteration in 0..32 {
             let spi = create();
             let expected_id = Id::new(1);

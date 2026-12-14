@@ -117,7 +117,8 @@ fn test_loom_scheduler_stop_fences_handler_and_settlement_grants() {
         let stopping_core = Arc::clone(&core);
         let stopping = thread::spawn(move || {
             stopping_core.stop_subscription(id);
-            // A stale owner activation must not reopen the permanent stop fence.
+            // A stale owner activation must not reopen the permanent stop
+            // fence.
             stopping_core.set_dispatch_active(id, true);
             assert_eq!(stopping_core.take_ready(id), None);
             assert_eq!(stopping_core.take_settlement_ready(id), None);

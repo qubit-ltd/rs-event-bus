@@ -194,7 +194,8 @@ impl<T: Send + Sync + 'static> AsyncSession<T> {
                             message: message.into(),
                         });
                     }
-                    // Receiver owns recovery. No settlement callback observes this token.
+                    // Receiver owns recovery. No settlement callback observes
+                    // this token.
                     self.cleanup_rejected_receive_resource(token, "settlement token cleanup panicked");
                     self.cleanup_rejected_receive_resource(transport_payload, "transport payload cleanup panicked");
                     return;

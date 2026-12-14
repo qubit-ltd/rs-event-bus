@@ -120,7 +120,8 @@ fn reentrant_delivery_metrics_during_receive_failure_is_nonterminal() {
         poll_once(runner.as_mut()).is_pending(),
         "runner installs its stop waiter"
     );
-    // The support poller has its own waker, so poll again with the reentrant one.
+    // The support poller has its own waker, so poll again with the reentrant
+    // one.
     assert!(runner.as_mut().poll(&mut Context::from_waker(&waker)).is_pending());
     timer.switched.store_seq_cst(true);
     fake.fail_next_receive();
@@ -224,13 +225,15 @@ unsafe fn clone_settle_on_clone(pointer: *const ()) -> RawWaker {
     if let Some(callback) = probe.callback.lock().expect("callback lock").take() {
         callback();
     }
-    // SAFETY: Cloning adds one owned strong reference for the returned RawWaker.
+    // SAFETY: Cloning adds one owned strong reference for the returned
+    // RawWaker.
     unsafe { Arc::<SettleOnClone>::increment_strong_count(pointer.cast()) };
     RawWaker::new(pointer, &SETTLE_ON_CLONE_VTABLE)
 }
 
 unsafe fn drop_settle_on_clone(pointer: *const ()) {
-    // SAFETY: This callback consumes one reference originating from Arc::into_raw.
+    // SAFETY: This callback consumes one reference originating from
+    // Arc::into_raw.
     drop(unsafe { Arc::<SettleOnClone>::from_raw(pointer.cast()) });
 }
 

@@ -319,7 +319,8 @@ impl ShutdownCoordinator {
             dispose_shutdown_result(result);
         }
         for waker in wakers.unwrap_or_default().into_values() {
-            // One executor's broken observer must not strand the remaining tickets.
+            // One executor's broken observer must not strand the remaining
+            // tickets.
             if let Err(payload) = catch_unwind(AssertUnwindSafe(|| waker.wake())) {
                 dispose_panic_payload(payload);
             }

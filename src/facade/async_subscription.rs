@@ -392,7 +392,8 @@ mod session_lease_registration_tests {
         // SAFETY: Every raw pointer in this vtable owns an Arc<WakerCounts>.
         let counts = unsafe { &*data.cast::<WakerCounts>() };
         counts.clones.relaxed().fetch_add(1);
-        // SAFETY: The returned RawWaker takes ownership of this incremented Arc.
+        // SAFETY: The returned RawWaker takes ownership of this incremented
+        // Arc.
         unsafe { Arc::<WakerCounts>::increment_strong_count(data.cast()) };
         RawWaker::new(data, &COUNTED_VTABLE)
     }

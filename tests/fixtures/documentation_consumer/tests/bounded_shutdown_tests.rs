@@ -75,7 +75,8 @@ fn test_sync_uncooperative_handler_returns_control_before_gate_release() {
             .expect("report shutdown result");
     });
     // This watchdog prevents a broken example from hanging the suite. It is
-    // deliberately not a scheduler-sensitive assertion about exact elapsed time.
+    // deliberately not a scheduler-sensitive assertion about exact elapsed
+    // time.
     let result = result_receiver.recv_timeout(Duration::from_secs(30));
     release_sender.send(()).expect("always release handler gate");
     waiter.join().expect("shutdown thread");

@@ -232,13 +232,15 @@ mod tests {
         // SAFETY: Every vtable pointer originates from an Arc<CloneDropProbe>.
         let probe = unsafe { &*pointer.cast::<CloneDropProbe>() };
         assert_registry_unlocked(probe);
-        // SAFETY: Cloning the raw waker adds exactly one owned strong reference.
+        // SAFETY: Cloning the raw waker adds exactly one owned strong
+        // reference.
         unsafe { Arc::<CloneDropProbe>::increment_strong_count(pointer.cast()) };
         RawWaker::new(pointer, &PROBE_VTABLE)
     }
 
     unsafe fn drop_probe(pointer: *const ()) {
-        // SAFETY: Each owned raw waker consumes its one Arc reference exactly once.
+        // SAFETY: Each owned raw waker consumes its one Arc reference exactly
+        // once.
         let probe = unsafe { Arc::<CloneDropProbe>::from_raw(pointer.cast()) };
         assert_registry_unlocked(&probe);
     }
