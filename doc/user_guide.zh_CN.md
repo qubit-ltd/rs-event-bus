@@ -639,7 +639,7 @@ let subscription = bus.subscribe(request, handler)?;
 | 多个实例分工或读取旧消息 | `consumer_group`、`durability`、`start_position` | 只有支持这些能力的传递实现可使用；local 不支持持久订阅和历史读取。 |
 | 底层实现专有参数 | `provider_option` | 具体含义由该实现说明；不要放密码。 |
 
-`DeadLetterPolicy::with_topic_name` 要求主题名非空、最多 255 个 UTF-8 字节、没有首尾空白或控制字符。`with_topic` 接受已经校验过的 `Topic`。provider option 的 key 必须带命名空间（包含点号），不能以点号开头或结尾，key 和 value 都不能包含控制字符。请求 builder 和 facade 执行订阅时都会校验；非法配置会在调用 provider 的 `subscribe` 前被拒绝。边界用例可运行 `cargo test --locked --test request_validation_regression_tests`。
+`DeadLetterPolicy::with_topic_name` 要求主题名非空、最多 255 个 UTF-8 字节、没有首尾空白或控制字符。`with_topic` 接受已经校验过的 `Topic`。provider option 的 key 必须带命名空间（包含点号），不能以点号开头或结尾，key 和 value 都不能包含控制字符。请求 builder 和 facade 执行订阅时都会校验；非法配置会在调用 provider 的 `subscribe` 前被拒绝。边界用例可运行 `cargo +1.100.1 test --locked --test request_validation_regression_tests`。
 
 处理函数可返回 `()` 或 `Result<(), DeliveryError>`。如果数据库写入失败，应返回错误，让库按订阅策略处理。`delivery.payload()` 取得业务数据，`delivery.event()` 可取得事件 ID 和附带信息，`delivery.context()` 可取得传递实现、订阅者以及当前是第几次尝试（`retry_attempt()`，从 1 开始）。`provider_attempt()` 与它分开计数：local 对每个订阅的事件副本记录成功 receive 的次数，从 1 开始，仅在 provider 重新投递时增加；facade 内部重试不会增加该值。fanout 副本各自计数，即使复用事件 ID 重新发布也会从 1 开始。计数溢出后 local 将其保留为未知；其他 provider 也可能无法确定次数。重试可能带来重复处理，因此处理方应使用业务唯一键。下面以客户视图和审计两个订阅为例，给出三种最常用的配置。
 
@@ -1376,19 +1376,7 @@ Redis 的 `StartPosition` 仅初始化新建持久消费组；已有组的 curso
 
 ### 运行 Redis 订单示例
 
-真实代码在 provider 仓库的[同步示例](https://github.com/qubit-ltd/rs-event-bus-redis/blob/main/examples/sync_orders.rs)、[异步示例](https://github.com/qubit-ltd/rs-event-bus-redis/blob/main/examples/async_orders.rs)；装配细节见 [README](https://github.com/qubit-ltd/rs-event-bus-redis/blob/main/README.zh_CN.md) 与[用户手册](https://github.com/qubit-ltd/rs-event-bus-redis/blob/main/doc/user_guide.zh_CN.md)。在 `rs-event-bus-redis` 0.7 工作副本执行，URL 显式指向专用、可丢弃的 Redis 服务：
-
-```bash
-export EVENT_BUS_REDIS_URL='redis://127.0.0.1:16379/'
-export EVENT_BUS_EXAMPLE_NAMESPACE="docs-$(python3 -c 'import uuid; print(uuid.uuid4().hex)')"
-cargo run --locked --all-features --example sync_orders -- "$EVENT_BUS_REDIS_URL" "$EVENT_BUS_EXAMPLE_NAMESPACE-sync"
-cargo run --locked --all-features --example async_orders -- "$EVENT_BUS_REDIS_URL" "$EVENT_BUS_EXAMPLE_NAMESPACE-async"
-```
-
-严格异步 conformance 会通过 `subscribe_cancellation` hook 检查“订阅资源已部分分配、操作仍 pending 时取消，并确认资源可复用”；Redis provider 的 fixture 示例见 [async_standalone_tests.rs](https://github.com/qubit-ltd/rs-event-bus-redis/blob/main/tests/async_standalone_tests.rs)。
-
-两个示例为 `String` 注册 `Utf8Codec`（`ContentType("text/plain")`），选择 `redis-streams`，传入 `redis.url` 和 `redis.namespace`，先以 `StartPosition::Earliest` 创建持久组 `billing`，再发布事件。同步示例输出 `consumed order event: order-42`；异步示例输出 `consumed order event: order-43`，看到这行消费成功信息后再按 Enter 结束。每次使用唯一 namespace，避免旧组和旧记录干扰结果；缺少 codec 会导致配置失败，Redis 连接失败不能算接纳。自动验证在 provider 工作副本先运行 `cargo build --locked --all-features --examples`，再运行 `cargo test --locked --all-features --test documentation_examples_tests`，由专用 `RedisServer` fixture 管理服务与 namespace。core 文档 fixture 不引入 Redis 依赖，外部源码只作为链接，不能绕过 checker 的根目录保护。
-
+同步与异步 Redis 示例位于独立的 [provider 仓库](https://github.com/qubit-ltd/rs-event-bus-redis)，并使用 `redis-streams`、`Utf8Codec` 和持久消费组 `billing`。它们说明 core API 与 Redis provider 的集成方式；这些示例及其运行环境属于独立仓库。本仓库的文档检查只验证 `tests/fixtures/` 中自有的示例，不构建或运行 provider checkout。
 ### 用外部 watchdog 限制 conformance 执行时间
 
 `Strict` 会把缺少 provider fixture 报告为失败，但无法停止永不返回的 SPI 方法或 future poll。使用 `run_sync_with_profile_and_observer` 或 `run_async_with_profile_and_observer`，在每个已埋点操作开始前写出并 flush 进度。`ConformanceProgress` 提供稳定的 `case_id`、可选 `context` 和当前 `stage`；首次 factory 事件没有上下文。observer 在 runner 调用线程同步执行，应尽快返回；如果它自身阻塞，也只能由外层进程终止。
@@ -1396,13 +1384,11 @@ cargo run --locked --all-features --example async_orders -- "$EVENT_BUS_REDIS_UR
 先构建测试可执行文件，再从完整 checkout 用标准库 watchdog 包装某个精确 provider 测试：
 
 ```bash
-cargo test --locked --features conformance --test conformance_watchdog_tests --no-run
+cargo +1.100.1 test --locked --features conformance --test conformance_watchdog_tests --no-run
 test_binary=$(find target/debug/deps -maxdepth 1 -type f -name 'conformance_watchdog_tests-*' -perm -u+x -print -quit)
 python3 scripts/run_conformance_watchdog.py --timeout-seconds 30 --label core-fixtures -- \
   "$test_binary" --exact test_external_watchdog_bounds_all_runner_stuck_modes_and_observes_entry --nocapture --test-threads=1
 ```
-
-验证 provider 自己的集成测试时，将上例的 core fixture target 和测试名替换成该 provider 的测试可执行文件与精确测试名。
 
 `--` 后的命令作为子进程运行，其 stdout/stderr 直接继承。超时后 watchdog 输出 label、返回 124，并在 POSIX 下终止整个进程组；其他平台只 kill 并回收直接子进程。超时进程不会返回完整报告，也不会清理远端 provider 状态。fixture 应使用唯一资源名，并自行安排远端清理。进度日志说明最后开始执行的操作，不代表该操作已完成。
 
@@ -1658,7 +1644,7 @@ subscription.run(move |delivery| {
 }).await?;
 ```
 
-应用启动时应把 `run(...)` 放进后台任务，再开放业务入口；如果在启动函数中直接等待它，后面的启动步骤就不会执行。取消这次 `run` 但保留订阅句柄，之后还能再次运行。provider 的 `receive` 返回 `Closed` 后，`run` 停止继续接收，并在返回 `Ok(())` 前排空 facade 已接收的 delivery，包括 handler、settlement 和 retry；显式 `Immediate` 仍按原有取消语义处理。成功执行 `close().await` 并完成 receiver 清理后，session 会释放自己的 handler 回调及其捕获对象；run 暂停或 close 失败时仍保留回调，以便恢复或重试。如果 receiver close 失败后总线 shutdown 随后成功终结 provider，就会 dispose 剩余的本地 session，释放 receiver 和 handler 捕获对象，同时保留 close 错误及 handle 上的 metrics/state。这个 Drop fallback 会安全释放或分离本地资源，但不证明 broker 的异步 close 已完成。关闭句柄仍可读取 run state、terminal failure 和 delivery metrics。`close().await` 会将 provider 的关闭错误返回给应用。丢弃句柄也会请求处置，但不能等待异步关闭或报告错误；需要观察关闭结果时应显式等待 `close()`。本地异步实现关闭时会丢弃仍在 provider 队列中的消息；这类消息尚未被 facade 接收，EOF 排空无法恢复它们。再次用同一 ID 订阅也会从空队列开始。直接使用 local SPI 时，如果等待中的 `receive` future 被取消，它尚未取走消息，之后调用 `receive` 仍可收到该消息；关闭 receiver 会唤醒等待中的 `receive`，返回 `Closed`。`wait_for_received_deliveries` 只等待总线已取到的消息，不检查传递实现里是否还有排队消息；异步总线没有同步版的 `wait_for_idle`。
+应用启动时应把 `run(...)` 放进后台任务，再开放业务入口；如果在启动函数中直接等待它，后面的启动步骤就不会执行。取消这次 `run` 但保留订阅句柄，之后还能再次运行。provider 的 `receive` 返回 `Closed` 后，`run` 停止继续接收，并在返回 `Ok(())` 前排空 facade 已接收的 delivery，包括 handler、settlement 和 retry；显式 `Immediate` 仍按原有取消语义处理。成功执行 `close().await` 并完成 receiver 清理后，session 会释放自己的 handler 回调及其捕获对象；run 暂停或 close 失败时仍保留回调，以便恢复或重试。如果 receiver close 失败后总线 shutdown 随后成功终结 provider，就会 dispose 剩余的本地 session，释放 receiver 和 handler 捕获对象，同时保留 close 错误及 handle 上的 metrics/state。这个 Drop fallback 会安全释放或分离本地资源，但不证明 broker 的异步 close 已完成。关闭句柄仍可读取 run state、terminal failure 和 delivery metrics。`close().await` 会将 provider 的关闭错误返回给应用。丢弃句柄会同步处置 control，但不能等待异步 receiver 关闭或报告该错误；需要观察关闭结果时应显式等待 `close()`。本地异步实现关闭时会丢弃仍在 provider 队列中的消息；这类消息尚未被 facade 接收，EOF 排空无法恢复它们。再次用同一 ID 订阅也会从空队列开始。直接使用 local SPI 时，如果等待中的 `receive` future 被取消，它尚未取走消息，之后调用 `receive` 仍可收到该消息；关闭 receiver 会唤醒等待中的 `receive`，返回 `Closed`。`wait_for_received_deliveries` 只等待总线已取到的消息，不检查传递实现里是否还有排队消息；异步总线没有同步版的 `wait_for_idle`。
 
 运行器借用订阅句柄期间，应用监控器应保留该句柄。应用可设置启动宽限期，在宽限期结束前不对 `Unstarted` 告警；对意外的 `Paused` 或 `Stopped` 告警。调用 `monitor_run_state(subscription.run_state(), startup_grace_elapsed, alert)`，传入句柄状态、宽限期是否已结束以及应用的告警回调；遇到未来新增的未知状态时也会进入告警分支：
 
@@ -1894,7 +1880,7 @@ worker 完成状态包含资源清理，也包含 observer 捕获对象的析构
 
 ## 生命周期、等待与停机
 
-启动顺序是：创建总线 → 登记所有处理函数 → 开始接收业务请求。停机时先停止新业务请求，在应用期限内关闭通知发布器等消息来源，保留订阅句柄，再驱动有界总线停机。若需要受 deadline 约束，不要先调用同步 `cancel()`：外部调用会等待正在运行的 handler，且没有超时参数。使用 local provider 时，取消订阅会关闭 receiver，并丢弃仍在 provider 队列中的消息。Graceful 总线停机会等待 facade 已接管的工作，但 handler 或 provider 工作未完成时也可能到期；它不承诺排空 provider 的全部积压。单独停止某个消费者时仍可使用 `cancel()`。丢弃同步 `Subscription` 句柄不会取消订阅。如果在 handler 或 middleware 回调中调用 `cancel()`，它会请求取消但跳过 join，以免等待当前回调自己结束；回调内返回也不代表 receiver 清理完成。取消订阅本身不表示业务写入成功。异步 close 行为可运行 `cargo test --locked --test async_lifecycle_regression_tests` 验证。
+启动顺序是：创建总线 → 登记所有处理函数 → 开始接收业务请求。停机时先停止新业务请求，在应用期限内关闭通知发布器等消息来源，保留订阅句柄，再驱动有界总线停机。若需要受 deadline 约束，不要先调用同步 `cancel()`：外部调用会等待正在运行的 handler，且没有超时参数。使用 local provider 时，取消订阅会关闭 receiver，并丢弃仍在 provider 队列中的消息。Graceful 总线停机会等待 facade 已接管的工作，但 handler 或 provider 工作未完成时也可能到期；它不承诺排空 provider 的全部积压。单独停止某个消费者时仍可使用 `cancel()`。丢弃同步 `Subscription` 句柄不会取消订阅。如果在 handler 或 middleware 回调中调用 `cancel()`，它会请求取消但跳过 join，以免等待当前回调自己结束；回调内返回也不代表 receiver 清理完成。取消订阅本身不表示业务写入成功。异步 close 行为可运行 `cargo +1.100.1 test --locked --test async_lifecycle_regression_tests` 验证。
 
 ### 同步总线的停机流程
 
@@ -2145,7 +2131,7 @@ if !cleanup_errors.is_empty() {
 cd "$(git rev-parse --show-toplevel)"
 cargo_json=$(mktemp)
 trap 'rm -f "$cargo_json"' EXIT
-cargo build --locked --message-format=json --manifest-path examples/operation_lifecycle/Cargo.toml --example async_shutdown --example notification_close > "$cargo_json"
+cargo +1.100.1 build --locked --message-format=json --manifest-path examples/operation_lifecycle/Cargo.toml --example async_shutdown --example notification_close > "$cargo_json"
 async_shutdown_binary=$(python3 scripts/cargo_test_executable.py async_shutdown --kind example < "$cargo_json")
 notification_close_binary=$(python3 scripts/cargo_test_executable.py notification_close --kind example < "$cargo_json")
 python3 scripts/run_conformance_watchdog.py --timeout-seconds 30 --label async-shutdown-example -- "$async_shutdown_binary"
@@ -2175,7 +2161,7 @@ python3 scripts/run_conformance_watchdog.py --timeout-seconds 30 --label notific
 
 provider 报告投递缺口后，订阅默认停止接收。同步 API 可通过 `Subscription::terminal_failure()` 查看稳定的 `SubscriptionStopReason::Gap`；异步 `run()` 会返回包含该原因的 `ReceiveError::Stopped`。只有消费者能够接受消息遗漏并希望继续处理后续消息时，才设置 `GapPolicy::Continue`。两种策略都会发出缺口诊断。
 
-`Stop` 策略会先保留终止 Gap 并停止接收和启动新的 handler，再调用诊断回调；`Continue` 仍会发出诊断并允许处理后续消息。可用 `cargo test --locked --test gap_policy_sync_tests` 与 `cargo test --locked --test gap_policy_async_tests` 验证。
+`Stop` 策略会先保留终止 Gap 并停止接收和启动新的 handler，再调用诊断回调；`Continue` 仍会发出诊断并允许处理后续消息。可用 `cargo +1.100.1 test --locked --test gap_policy_sync_tests` 与 `cargo +1.100.1 test --locked --test gap_policy_async_tests` 验证。
 
 只有 provider 能提供逐目标回执（如 local）时，才使用 `publish_checked(request, AdmissionRequirement::AtLeastOneAccepted)`。Redis 应选择 `ProviderOrDestinationAccepted`；逐目标条件会在发布前返回 `UnsupportedVisibility`。可见 provider 的条件不满足时，`CheckedPublishError::Admission` 保留完整回执；部分目标已接纳时重试可能造成重复。provider 接纳不等于 handler 完成、磁盘 fsync 或业务写入成功。同步订阅每个占用一个协调线程，默认上限为 256，应按订阅规模配置容量。
 
@@ -2194,8 +2180,8 @@ provider 报告投递缺口后，订阅默认停止接收。同步 API 可通过
 - `SubscriptionCloseErrors::len()` 与 `iter()` 最多暴露 256 条保留样本；聚合数量使用 `total_count()`、`omitted_count()` 和 `is_truncated()`。
 - 没有 `retry_policy` 的 `retry_rule` 或 `retry_cancellation_token` 会在请求构造及 facade 执行时被拒绝。请添加显式策略或删除未使用的 rule/token。
 - local 发布前拒绝改用 `SpiError::Publish`；匹配旧 `SpiError::Operation` 的调用方应检查 `kind()`、`retryable()` 和 `publish_effect()`。
-- **Registry 发行版与本地 checkout。** 已发布的 [Redis 0.7 manifest 和 lock](https://github.com/qubit-ltd/rs-event-bus-redis/tree/v0.7.0) 及 [task 0.10 manifest 和 lock](https://github.com/qubit-ltd/rs-task/tree/v0.10.0) 记录了面向 core 0.20 的发行依赖图；这是 registry 发行版证据，不能证明工作树 checkout 支持 core 0.21。本指南核对的 Redis 0.7 是另一个本地源码版本：其 manifest 使用 core 0.21 路径依赖，只能说明本地清单对齐。同样，[rs-ioc fixture](https://github.com/qubit-ltd/rs-ioc/tree/main) 和 [execution-services IoC fixture](https://github.com/qubit-ltd/rs-execution-services/blob/main/tests/fixtures/ioc_application_consumer/src/managed_event_bus.rs) 是源码示例，不是已发布的兼容声明。使用 sibling 时，请更新相关本地 core 约束、确保公共类型边界使用相同 core minor，并运行各项目自身的 locked 检查。本地 path 图不能证明 registry 发行版兼容；发布支持需要消费者发行版依赖 registry core 0.21 并经过测试。
-- **本地 consumer 检查。** 在 crate 根目录运行 `python3 -B scripts/check_consumer_fixtures.py`，编译并测试 `tests/fixtures/` 下由本仓库维护的 consumer fixture。它们仅依赖本 crate 和上游依赖；检查不会读取或运行下游仓库。
+- **Registry 发行版与本地 checkout。** 已发布的 [Redis 0.7 manifest 和 lock](https://github.com/qubit-ltd/rs-event-bus-redis/tree/v0.7.0) 及 [task 0.10 manifest 和 lock](https://github.com/qubit-ltd/rs-task/tree/v0.10.0) 记录了面向 core 0.20 的发行依赖图；这是历史 registry 发行版证据，不代表当前 checkout 的兼容性。本指南核对的 Redis 0.7 是另一个源码版本，其 manifest 使用 core 0.21 路径依赖。[rs-ioc fixture](https://github.com/qubit-ltd/rs-ioc/tree/main) 和 [execution-services IoC fixture](https://github.com/qubit-ltd/rs-execution-services/blob/main/tests/fixtures/ioc_application_consumer/src/managed_event_bus.rs) 是源码示例，不是已发布的兼容声明。本地 path 图不能证明 registry 发行版兼容；发布支持需要消费者发行版依赖对应 registry 版本并经过测试。
+- **本地 consumer fixture。** 在 crate 根目录运行 `python3 -B scripts/check_consumer_fixtures.py`，编译并测试 `tests/fixtures/` 下由本仓库维护的 consumer fixture。它们只依赖本 crate 和上游依赖。
 - 后续源码变更使投递指标快照只用于观察；该变更晚于 `v0.21.4`，尚无对应发行标签。升级到包含它的发行版后，应把 `oldest_owned_age == None` 视为样本不可用，并通过 `terminal_failure()` 或异步 `run()` 判断订阅是否停止。详见[迁移指南](migration.zh_CN.md#core-0214-之后的投递指标快照)。
 
 ## 边界与实践清单

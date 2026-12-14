@@ -139,8 +139,12 @@ crate they actually use, which keeps versions from being coupled through this cr
 **(P10) Lifecycle is explicit and idempotent.**
 `shutdown(ShutdownMode)` waits for completion; `request_shutdown(ShutdownMode)` returns a reusable ticket for later observation. Both are shutdown entry points and repeated requests are safe.
 After shutdown, APIs return `Closed`. `Immediate` can strengthen a `Graceful` shutdown
-that is already in progress. Dropping a subscription handle does not cancel it on the
-synchronous facade, and it does dispose it on the asynchronous facade. Both behaviors
+that is already in progress. Dropping a synchronous subscription handle does not cancel
+its receiver. Dropping an async handle synchronously disposes its control and releases
+its unstarted or paused session; it does not await provider receiver close. Explicit
+`AsyncSubscription::close().await` performs receiver cleanup and exposes its error while
+the bus is running. An async `run` future may be dropped and polled again later while its
+handle is retained; this pauses the session rather than disposing it. These behaviors
 are defined.
 
 ### 1.3 Non-goals
@@ -235,7 +239,7 @@ facade. `local` does not know about any layer above the registry.
   `qubit-retry` (`worker` and `async` features), `qubit-clock` (`Timer` / `TimeError`),
   and `qubit-id` (UUID `EventId`s). Error types use `thiserror`.
 - Dev-dependency: `loom` runs the in-crate concurrency models with
-  `RUSTFLAGS="--cfg loom" cargo test --lib loom`; normal builds use standard-library synchronization.
+  `RUSTFLAGS="--cfg loom" cargo +1.100.1 test --locked --lib loom`; normal builds use standard-library synchronization.
 
 ---
 
@@ -387,8 +391,9 @@ pub enum PublishAcknowledgement {
   visibility, it rejects the request before interceptors, codec callbacks,
   metrics, and SPI publication with `UnsupportedVisibility`; this preflight
   rejection means no publish occurred. For opaque transports such as Redis,
-  use `ProviderOrDestinationAccepted`; that means confirmed provider acceptance
-  only. If publication runs and returns `SentUnconfirmed`, checked publish
+  use `ProviderOrDestinationAccepted`; it accepts an opaque provider `Accepted`
+  acknowledgement at the provider's declared admission boundary. It does not
+  require the stronger `Confirmed` transport guarantee. If publication runs and returns `SentUnconfirmed`, checked publish
   returns `Admission` with the complete receipt and `VisibilityUnavailable`;
   the external effect may already have occurred, so reconcile before retrying.
 
@@ -1368,7 +1373,7 @@ Lanes are keyed by `(topic, key, subscription_id)`. Queued same-key messages con
 
 `AsyncSession` owns the receiver and retains `buffered`, `tasks`, `completed`, and completions arising during settlement. `PendingDelivery` retains payload, token, immutable disposition, settlement timing state, and one owned lease. A handler factory is not called before a runnable grant; started futures remain in the session.
 
-Each turn polls started tasks in rotation, advances one receiver operation, then receives/dispatches when capacity allows. Settlement backoff and an in-flight async settle still allow polling started handlers, while that receiver never receives concurrently. A natural `ReceiveOutcome::Closed` disables further receive reservations and drains the facade-owned buffered deliveries, tasks, handler completions, settlements, and retries before `run` returns successfully. It does not recover messages still queued inside a provider. Explicit `Immediate` shutdown retains its cancellation behavior. Dropping `run` pauses: owned work, lanes, tokens, and timing remain in the session. Resuming run or shutdown takes over without implicit spawn.
+Each turn polls started tasks in rotation, advances one receiver operation, then receives/dispatches when capacity allows. Settlement backoff and an in-flight async settle still allow polling started handlers, while that receiver never receives concurrently. A natural `ReceiveOutcome::Closed` disables further receive reservations and drains the facade-owned buffered deliveries, tasks, handler completions, settlements, and retries before `run` returns successfully. It does not recover messages still queued inside a provider. Explicit `Immediate` shutdown retains its cancellation behavior. Dropping the `run` future pauses the session: while its handle is retained, owned work, lanes, tokens, and timing remain available for a later `run` or shutdown. Dropping the handle instead synchronously disposes its control and removes it from bus shutdown tracking; this does not await provider receiver close. Use `close().await` to close that receiver and observe its error while the bus is running. The built-in local provider releases its receiver state and may discard pending or unsettled work; durable providers follow their own receiver-drop recovery contract. None of these operations implicitly spawns async cleanup.
 
 `close().await` stops and closes one subscription; after successful receiver cleanup and deregistration, the session drops its handler callback and captures outside internal locks. A paused session or failed receiver close retains the session for resume or retry. Once facade operations are quiescent and provider shutdown returns successfully, shutdown disposes any remaining sessions, including sessions whose receiver close failed. The canonical close error remains observable and may still be returned by shutdown. This final disposal does not imply that asynchronous receiver close succeeded, and independent callback references remain outside this ownership boundary. A failed or cancelled provider shutdown attempt does not perform final disposal. The closed handle still exposes run state, terminal cause, and delivery metrics. Drop disposes its receiver under the provider's durable/ephemeral semantics. This differs from the non-cancelling synchronous handle Drop. Cancelling receive is not destroying the receiver. Cancelling settlement fabricates neither Accept nor Reject; a started attempt remains charged to the budget.
 
@@ -1382,9 +1387,10 @@ deadline. It checks the deadline before a non-empty batch and after each receive
 poll, records completed closes before returning timeout, and does not start another
 receiver close after expiry. A successful receiver close is deregistered; a failed
 close retains its session and canonical error for retry or final shutdown cleanup.
-After provider shutdown returns successfully, any remaining control is disposed.
+After provider shutdown returns successfully, any remaining bus-owned control is disposed.
 This fallback releases facade-owned resources but does not imply that receiver
-close succeeded. If the bus stops accepting subscriptions before a new
+close succeeded. A handle dropped by the application has already disposed its control
+and is no longer included in bus shutdown tracking. If the bus stops accepting subscriptions before a new
 receiver is admitted, the subscribe call drives an asynchronous receiver close
 attempt and releases local receiver ownership before returning
 `SubscribeError::Closed`. The close attempt can remain pending. `Closed`
@@ -1991,9 +1997,9 @@ The in-crate `loom` tests model-check budget admission, operation permits, and s
 
 `.github/workflows/ci.yml` uses the repository's shared `rs-infra` orchestration (`.infra/bin/ci-check.sh`):
 dependency baseline, rustfmt and clippy (including the coverage cfg), the feature and
-dependency matrix, `cargo +1.94.0 test --doc`, the README dependency-version check, and
+dependency matrix, `cargo +1.100.1 test --locked --doc`, the README dependency-version check, and
 a strict documentation build with
-`RUSTDOCFLAGS="-D warnings -D missing-docs" cargo doc --all-features`.
+`RUSTDOCFLAGS="-D warnings -D missing-docs" cargo +1.100.1 doc --locked --all-features`.
 
 ### 15.3 The `conformance` feature
 
@@ -2463,6 +2469,22 @@ pub fn settle_without_borrowing_token<'a>(
 ```
 
 ## Validate this crate
+
+The repository pins Rust 1.100.1 in `rust-toolchain.toml`, matching
+`package.rust-version` and CI. From the repository root, run the focused checks
+for the affected surface:
+
+```bash
+cargo +1.100.1 test --locked --doc
+package_list=$(mktemp)
+trap 'rm -f "$package_list"' EXIT
+cargo +1.100.1 package --list --locked --allow-dirty > "$package_list"
+./scripts/run-documentation-checks.sh contract "$package_list"
+./scripts/run-documentation-checks.sh examples
+```
+
+CI also runs the project's feature and dependency matrix and builds rustdoc
+with warnings denied.
 
 
 ## Local capacity diagnostics

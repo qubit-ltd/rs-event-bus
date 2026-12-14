@@ -119,9 +119,7 @@ payload。该异常路径可能泄漏二次 payload 持有的资源，泄漏量�
 本 crate **不重导出**这些类型，调用方按需依赖对应 crate，避免版本耦合。
 
 **(P10) 生命周期显式且幂等。**
-`shutdown(ShutdownMode)` 与 `request_shutdown(ShutdownMode)` 是停机入口：前者等待完成，后者返回可复用 ticket 供后续观察；重复调用安全；停机后 API
-返回 `Closed`；`Immediate` 可以加强正在进行的 `Graceful`；drop 订阅句柄
-不等于取消订阅（同步侧），或者等于立即处置（异步侧），但两者都有明确定义。
+`shutdown(ShutdownMode)` 与 `request_shutdown(ShutdownMode)` 是停机入口：前者等待完成，后者返回可复用 ticket 供后续观察；重复调用安全；停机后 API 返回 `Closed`；`Immediate` 可以加强正在进行的 `Graceful`。drop 同步订阅句柄不会取消 receiver。drop 异步句柄会同步 dispose control 并释放未启动或已暂停的 session，但不会等待 provider receiver close。总线运行时显式调用 `AsyncSubscription::close().await` 才会关闭 receiver 并返回其错误。保留句柄时丢弃 `run` future 会暂停 session，可再次运行；丢弃句柄则会从总线停机跟踪移除。内置 local provider 会释放 receiver 状态，并可能丢弃 pending 或 unsettled 工作；durable provider 按自身 receiver-drop 恢复契约处理。
 
 ### 1.3 非目标
 
@@ -214,7 +212,7 @@ payload。该异常路径可能泄漏二次 payload 持有的资源，泄漏量�
   （`worker` + `async` feature）、`qubit-clock`（`Timer`/`TimeError`）、
   `qubit-id`（`Uuid` 生成 `EventId`）。错误类型依赖 `thiserror`。
 - dev 依赖 `loom` 用于 crate 内的并发模型检查，运行命令为
-  `RUSTFLAGS="--cfg loom" cargo test --lib loom`；普通构建使用标准库同步原语。
+  `RUSTFLAGS="--cfg loom" cargo +1.100.1 test --locked --lib loom`；普通构建使用标准库同步原语。
 
 ---
 
@@ -348,7 +346,7 @@ pub enum PublishAcknowledgement {
 - `publish_checked(request, requirement)` 把发布和接纳条件检查合在一起。如果 provider
   无法提供所需的逐目标可见性，它会在 interceptor、codec 回调、metrics 和 SPI publish
   之前以 `UnsupportedVisibility` 拒绝请求；这是预检拒绝，本次没有发布。对 Redis 等
-  不透明传输应使用 `ProviderOrDestinationAccepted`；它只表示 provider 已确认接纳。若发布
+  不透明传输应使用 `ProviderOrDestinationAccepted`；provider 返回 `Accepted` 时，即满足其声明的接纳边界，不要求更强的 `Confirmed` 传输确认保证。若发布
   已执行并返回 `SentUnconfirmed`，checked publish 会以 `Admission` 返回完整回执和
   `VisibilityUnavailable`；外部副作用可能已经发生，应先按事件 ID 对账。
 
@@ -1780,8 +1778,8 @@ crate 内的 `loom` 测试对预算准入、操作许可和调度器容量进行
 
 `.github/workflows/ci.yml` 使用仓库共享的 `rs-infra` 编排（`.infra/bin/ci-check.sh`）：
 依赖基线检查、rustfmt/clippy（含 coverage cfg）、feature 与依赖矩阵、
-`cargo +1.94.0 test --doc`、README 依赖版本校验，以及
-`RUSTDOCFLAGS="-D warnings -D missing-docs" cargo doc --all-features` 的严格文档构建。
+`cargo +1.100.1 test --locked --doc`、README 依赖版本校验，以及
+`RUSTDOCFLAGS="-D warnings -D missing-docs" cargo +1.100.1 doc --locked --all-features` 的严格文档构建。
 
 ### 15.3 `conformance` feature
 
@@ -2206,6 +2204,19 @@ pub fn settle_without_borrowing_token<'a>(
 
 ## 验证本 crate
 
+仓库通过 `rust-toolchain.toml` 固定 Rust 1.100.1，与
+`package.rust-version` 和 CI 一致。在仓库根目录可运行受影响范围的检查：
+
+```bash
+cargo +1.100.1 test --locked --doc
+package_list=$(mktemp)
+trap 'rm -f "$package_list"' EXIT
+cargo +1.100.1 package --list --locked --allow-dirty > "$package_list"
+./scripts/run-documentation-checks.sh contract "$package_list"
+./scripts/run-documentation-checks.sh examples
+```
+
+CI 还会运行项目 feature 和依赖矩阵，并在 warnings denied 模式构建 rustdoc。
 
 ## Local 容量诊断
 
