@@ -36,7 +36,7 @@
     },
     ".infra/bin/prepare-local-path-dependencies.sh": {
       "executable": true,
-      "sha256": "d7a5d93c2bbda5405323d99391a34e45b49d8821d8808af3c4a25b8cfc79ff77"
+      "sha256": "f75e716e5af22922e97d2d079ff0830b102c0fe8ef940a9a9f8fda95ed1d0df6"
     },
     ".infra/bin/rust-style-review.sh": {
       "executable": true,
@@ -132,7 +132,7 @@
     },
     ".infra/tools/defaults.toml": {
       "executable": false,
-      "sha256": "ebf1a95d0a5ed70071987dbaa2413d1f2402f274e0d586a3924d8adbe9f1fb90"
+      "sha256": "2555acf377db7287b405d1986f292a981bd343fdeb374c069610e50904ee6815"
     },
     "update-infra.sh": {
       "executable": true,
