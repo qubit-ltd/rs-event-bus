@@ -2,6 +2,15 @@
 set -euo pipefail
 
 project_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
+fetch_snapshot=0
+if [[ ${1:-} == --fetch-snapshot ]]; then
+    fetch_snapshot=1
+    shift
+fi
+if [[ $# -ne 0 ]]; then
+    printf 'usage: %s [--fetch-snapshot]\n' "$0" >&2
+    exit 2
+fi
 python_bin=$(command -v python3)
 package_list=$(mktemp "${TMPDIR:-/tmp}/rs-event-bus-package-list.XXXXXX")
 venv_root=
@@ -24,4 +33,8 @@ fi
 cd "$project_root"
 cargo package --list --locked --allow-dirty > "$package_list"
 "$project_root/scripts/run-documentation-checks.sh" contract "$package_list"
-"$project_root/scripts/run-documentation-checks.sh" examples
+if [[ $fetch_snapshot -eq 1 ]]; then
+    "$project_root/scripts/run-documentation-checks.sh" examples --fetch-snapshot
+else
+    "$project_root/scripts/run-documentation-checks.sh" examples
+fi

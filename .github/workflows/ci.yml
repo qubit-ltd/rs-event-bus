@@ -44,7 +44,7 @@ jobs:
   rust-ci:
     with:
       verify-extra-script: |
-        ./scripts/check-documentation.sh
+        ./scripts/check-documentation.sh --fetch-snapshot
     permissions:
       contents: read
       pull-requests: write
