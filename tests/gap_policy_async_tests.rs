@@ -9,10 +9,9 @@
 
 mod support;
 
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 use std::time::Duration;
 use std::time::Instant;
@@ -35,7 +34,7 @@ use crate::support::manual_async::block_on;
 
 fn wait_for(calls: &AtomicUsize, expected: usize) {
     let deadline = Instant::now() + Duration::from_secs(2);
-    while calls.load(Ordering::Acquire) < expected {
+    while calls.load() < expected {
         assert!(Instant::now() < deadline, "handler did not start before deadline");
         std::thread::yield_now();
     }
@@ -103,7 +102,7 @@ fn test_stop_gap_publishes_stopped_state_before_blocked_diagnostic() {
         block_on(runner_subscription.run(move |_| {
             let calls = handler_calls.clone();
             async move {
-                calls.fetch_add(1, Ordering::Release);
+                calls.rmw(qubit_atomic::atomic::RmwOrder::Release).fetch_add(1);
                 Ok::<(), DeliveryError>(())
             }
         }))
@@ -116,11 +115,7 @@ fn test_stop_gap_publishes_stopped_state_before_blocked_diagnostic() {
     release_tx.send(()).unwrap();
     let result = runner.join().unwrap();
     assert!(stopped_in_observer, "stop barrier must be visible in the observer");
-    assert_eq!(
-        0,
-        calls.load(Ordering::Acquire),
-        "queued work must not cross the stop barrier"
-    );
+    assert_eq!(0, calls.load(), "queued work must not cross the stop barrier");
     assert!(matches!(result, Err(qubit_event_bus::ReceiveError::Stopped(reason))
         if matches!(reason.as_ref(), SubscriptionStopReason::Gap { .. })));
     let _ = block_on(bus.shutdown(ShutdownMode::Immediate)).unwrap();
@@ -163,7 +158,7 @@ fn test_continue_gap_emits_diagnostic_and_keeps_receiving() {
         block_on(runner_subscription.run(move |_| {
             let calls = handler_calls.clone();
             async move {
-                calls.fetch_add(1, Ordering::Release);
+                calls.rmw(qubit_atomic::atomic::RmwOrder::Release).fetch_add(1);
                 Ok::<(), DeliveryError>(())
             }
         }))

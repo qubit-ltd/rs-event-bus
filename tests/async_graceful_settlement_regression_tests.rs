@@ -15,7 +15,6 @@ use std::num::NonZeroU32;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::Ordering;
 use std::task::Poll;
 use std::time::Duration;
 
@@ -55,7 +54,7 @@ use support::manual_async::poll_once;
 struct Probe {
     failures: Mutex<VecDeque<Option<bool>>>,
     attempts: Mutex<Vec<(String, DeliveryDisposition)>>,
-    handlers: std::sync::atomic::AtomicUsize,
+    handlers: qubit_atomic::atomic::primitive::AtomicUsize,
 }
 
 struct ProbeBus {
@@ -183,7 +182,7 @@ fn start_run<'a>(
 ) -> impl Future<Output = Result<(), ReceiveError>> + Send + use<'a> {
     let probe = probe.clone();
     sub.run(move |_: Delivery<u32>| {
-        probe.handlers.fetch_add(1, Ordering::SeqCst);
+        probe.handlers.seq_cst().fetch_add(1);
         async { Ok(()) }
     })
 }
@@ -250,7 +249,7 @@ fn test_graceful_retries_failed_settlement() {
     let attempts = probe.attempts.lock().expect("attempt log mutex");
     assert_eq!(attempts[0], attempts[1], "retry preserves token and disposition");
     drop(attempts);
-    assert_eq!(probe.handlers.load(Ordering::SeqCst), 1, "handler is never replayed");
+    assert_eq!(probe.handlers.load_seq_cst(), 1, "handler is never replayed");
     assert!(matches!(run_result, Some(Ok(()))), "runner drains cleanly");
     let report = shutdown_result
         .expect("Graceful shutdown completes after settlement")
@@ -287,7 +286,7 @@ fn test_immediate_does_not_retry_failed_settlement() {
         1,
         "Immediate must not retry an attempted settlement"
     );
-    assert_eq!(probe.handlers.load(Ordering::SeqCst), 1);
+    assert_eq!(probe.handlers.load_seq_cst(), 1);
 }
 
 #[test]
@@ -326,7 +325,7 @@ fn test_graceful_exhaustion_preserves_terminal_reason() {
             .expect("advance retry deadline");
     }
     assert_eq!(attempt_count(&probe), 3);
-    assert_eq!(probe.handlers.load(Ordering::SeqCst), 1);
+    assert_eq!(probe.handlers.load_seq_cst(), 1);
     assert!(matches!(
         result,
         Poll::Ready(Err(ReceiveError::Stopped(reason)))
@@ -392,11 +391,7 @@ fn test_graceful_timeout_resumes_settlement_budget() {
         2,
         "timeout does not reset or discard retry state"
     );
-    assert_eq!(
-        probe.handlers.load(Ordering::SeqCst),
-        1,
-        "handler is not rerun after timeout"
-    );
+    assert_eq!(probe.handlers.load_seq_cst(), 1, "handler is not rerun after timeout");
     assert!(matches!(run_result, Some(Ok(()))));
     let report = shutdown_result
         .expect("resumed shutdown completes")

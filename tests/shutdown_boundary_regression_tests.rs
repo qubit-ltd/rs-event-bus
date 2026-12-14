@@ -7,14 +7,13 @@
 // =============================================================================
 //! Shutdown reentrancy and coordinator diagnostic panic boundaries.
 
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::error::Error;
 use std::fmt::Display;
 use std::fmt::Formatter;
 use std::panic::panic_any;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 use std::time::Duration;
 
@@ -113,7 +112,7 @@ impl EventBusSpi for ProbeSpi {
     }
 
     fn shutdown(&self, _: ShutdownMode) -> Result<ShutdownOutcome, SpiError> {
-        let call = self.shutdown_count.fetch_add(1, Ordering::SeqCst);
+        let call = self.shutdown_count.seq_cst().fetch_add(1);
         if self.panic_shutdown || (self.shutdown_error_once && call == 0) {
             return Err(SpiError::Operation {
                 provider_id: "shutdown-probe".into(),
@@ -152,7 +151,7 @@ impl EventSubscriptionSpi for ProbeReceiver {
     }
 
     fn close(&mut self) -> Result<(), SpiError> {
-        self.1.fetch_add(1, Ordering::SeqCst);
+        self.1.seq_cst().fetch_add(1);
         if self.2 {
             return Err(display_panic_error(
                 "close_subscription",
@@ -174,7 +173,7 @@ struct PanickingDrop(Arc<AtomicUsize>);
 
 impl Drop for PanickingDrop {
     fn drop(&mut self) {
-        self.0.fetch_add(1, Ordering::SeqCst);
+        self.0.seq_cst().fetch_add(1);
         panic!("injected panic payload drop panic");
     }
 }
@@ -310,7 +309,7 @@ fn test_receiver_drop_shutdown_is_guarded() {
             ShutdownOutcome::Complete
         );
         assert!(rx.recv_timeout(LIMIT).expect("receiver dropped"));
-        assert_eq!(close_count.load(Ordering::SeqCst), 1);
+        assert_eq!(close_count.load_seq_cst(), 1);
     } else {
         support::isolated_process::run_case("test_receiver_drop_shutdown_is_guarded", "receiver-drop");
     }
@@ -393,7 +392,7 @@ fn test_shutdown_error_display_payload_drop_panic_completes_ticket() {
             .downcast_ref::<PanickingDisplay>()
             .is_some()
     );
-    assert_eq!(payload_drop_count.load(Ordering::SeqCst), 1);
+    assert_eq!(payload_drop_count.load_seq_cst(), 1);
     let repeated = ticket
         .wait(Some(LIMIT))
         .expect_err("same generation retains provider error");
@@ -409,7 +408,7 @@ fn test_shutdown_error_display_payload_drop_panic_completes_ticket() {
         retry.wait(Some(LIMIT)).expect("retry completes").outcome,
         ShutdownOutcome::Complete
     );
-    assert_eq!(shutdown_count.load(Ordering::SeqCst), 2);
+    assert_eq!(shutdown_count.load_seq_cst(), 2);
 }
 
 #[test]
@@ -479,9 +478,9 @@ fn test_sync_receiver_close_error_display_panic_is_retained() {
             .downcast_ref::<PanickingDisplay>()
             .is_some()
     );
-    assert_eq!(close_count.load(Ordering::SeqCst), 1);
-    assert_eq!(payload_drop_count.load(Ordering::SeqCst), 1);
-    assert_eq!(shutdown_count.load(Ordering::SeqCst), 1);
+    assert_eq!(close_count.load_seq_cst(), 1);
+    assert_eq!(payload_drop_count.load_seq_cst(), 1);
+    assert_eq!(shutdown_count.load_seq_cst(), 1);
     assert!(bus.shutdown_report().is_some());
 }
 
@@ -509,7 +508,7 @@ fn test_sync_receive_display_panic_preserves_provider_error() {
             )
             .expect("subscribe request"),
             move |_| {
-                called.fetch_add(1, Ordering::SeqCst);
+                called.seq_cst().fetch_add(1);
             },
         )
         .expect("subscription");
@@ -528,13 +527,13 @@ fn test_sync_receive_display_panic_preserves_provider_error() {
     assert_eq!(error.kind(), "receive_display_panicked");
     assert!(error.source().unwrap().downcast_ref::<PanickingDisplay>().is_some());
     assert!(matches!(subscription.cancel(), Ok(())));
-    assert_eq!(handler_count.load(Ordering::SeqCst), 0);
-    assert_eq!(close_count.load(Ordering::SeqCst), 1);
+    assert_eq!(handler_count.load_seq_cst(), 0);
+    assert_eq!(close_count.load_seq_cst(), 1);
     assert_eq!(
         diagnostic.lock().expect("diagnostics").as_slice(),
         ["receive error formatting panicked"]
     );
-    assert_eq!(payload_drop_count.load(Ordering::SeqCst), 1);
+    assert_eq!(payload_drop_count.load_seq_cst(), 1);
 }
 
 struct AsyncReceiveErrorSpi {
@@ -588,7 +587,7 @@ impl AsyncEventSubscriptionSpi for AsyncReceiveErrorReceiver {
     }
 
     fn close<'a>(&'a mut self) -> SpiFuture<'a, Result<(), SpiError>> {
-        self.0.fetch_add(1, Ordering::SeqCst);
+        self.0.seq_cst().fetch_add(1);
         Box::pin(async { Ok(()) })
     }
 }
@@ -624,7 +623,7 @@ fn test_async_receive_display_panic_preserves_provider_error() {
     let called = handler_count.clone();
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         support::manual_async::block_on(subscription.run(move |_| {
-            called.fetch_add(1, Ordering::SeqCst);
+            called.seq_cst().fetch_add(1);
             async { Ok(()) }
         }))
     }))
@@ -642,11 +641,11 @@ fn test_async_receive_display_panic_preserves_provider_error() {
     assert_eq!(error.operation(), "receive");
     assert_eq!(error.kind(), "receive_display_panicked");
     assert!(error.source().unwrap().downcast_ref::<PanickingDisplay>().is_some());
-    assert_eq!(handler_count.load(Ordering::SeqCst), 0);
-    assert_eq!(close_count.load(Ordering::SeqCst), 1);
+    assert_eq!(handler_count.load_seq_cst(), 0);
+    assert_eq!(close_count.load_seq_cst(), 1);
     assert_eq!(
         diagnostics.lock().expect("diagnostics").as_slice(),
         ["receive error formatting panicked"]
     );
-    assert_eq!(payload_drop_count.load(Ordering::SeqCst), 1);
+    assert_eq!(payload_drop_count.load_seq_cst(), 1);
 }

@@ -9,11 +9,10 @@
 
 mod support;
 
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::env;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
@@ -73,7 +72,7 @@ fn run_blocked_local_cancel_scenario() {
                         .build(),
                 ),
             move |_| {
-                let call = calls_by_handler.fetch_add(1, Ordering::SeqCst);
+                let call = calls_by_handler.seq_cst().fetch_add(1);
                 if call == 0 {
                     let _ = entered_tx.send(());
                     let _ = release_rx_by_handler
@@ -126,7 +125,7 @@ fn run_blocked_local_cancel_scenario() {
     cancel_result
         .expect("cancel completes after handler release")
         .expect("cancel closes local receiver");
-    assert_eq!(calls.load(Ordering::SeqCst), 1, "queued delivery is not handled");
+    assert_eq!(calls.load_seq_cst(), 1, "queued delivery is not handled");
     let _ = bus.shutdown(ShutdownMode::Immediate).expect("bus shutdown completes");
 }
 

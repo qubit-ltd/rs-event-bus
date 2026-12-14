@@ -8,10 +8,9 @@
 //! Sync settlement retryability and opaque-token ownership regressions.
 
 mod support;
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 use std::time::Duration;
 use std::time::Instant;
@@ -35,7 +34,7 @@ fn subscribe(bus: &EventBus, name: &str, calls: Arc<AtomicUsize>) -> Subscriptio
     bus.subscribe(
         SubscribeRequest::new(name, Topic::<u32>::new(name).expect("valid topic")).expect("valid subscriber"),
         move |_: Delivery<u32>| {
-            calls.fetch_add(1, Ordering::SeqCst);
+            calls.seq_cst().fetch_add(1);
         },
     )
     .expect("subscription starts")
@@ -94,8 +93,8 @@ fn test_sync_permanent_settlement_stops_subscription_without_cancel() {
     );
     assert_eq!(attempts, 1, "permanent failure must never retry");
     assert_eq!(closed, 1, "permanent stop closes receiver exactly once");
-    assert_eq!(calls.load(Ordering::SeqCst), 1);
-    assert_eq!(healthy_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(calls.load_seq_cst(), 1);
+    assert_eq!(healthy_calls.load_seq_cst(), 1);
 }
 
 #[test]
@@ -119,7 +118,7 @@ fn test_sync_settlement_retry_preserves_token_and_disposition() {
     assert_eq!(attempts[0], attempts[1]);
     let (_, _, disposition) = attempts[0];
     assert_eq!(disposition, DeliveryDisposition::Accept);
-    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(calls.load_seq_cst(), 1);
 }
 
 /// A non-returning owner SPI must not retain the only real handler thread.
@@ -170,7 +169,7 @@ fn test_sync_blocked_settlement_releases_real_handler_thread_and_serializes_rece
         healthy.entered.wait(1),
         "the sole real pool thread runs a healthy subscription during blocked settlement"
     );
-    assert_eq!(healthy_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(healthy_calls.load_seq_cst(), 1);
     assert_eq!(
         blocked.received.count(),
         2,

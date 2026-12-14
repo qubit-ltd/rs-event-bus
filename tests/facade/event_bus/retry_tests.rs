@@ -7,13 +7,12 @@
 // =============================================================================
 //! Verifies synchronous handler-pool availability while four handlers back off.
 
+use qubit_atomic::atomic::primitive::AtomicBool;
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::io;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
@@ -110,7 +109,7 @@ fn retry_backoff_releases_four_handler_slots() {
         let count = count.clone();
         let _ = bus
             .subscribe(request, move |_| {
-                let attempt = count.fetch_add(1, Ordering::AcqRel);
+                let attempt = count.fetch_add(1);
                 if attempt == 0 {
                     entry.send(index).expect("test is waiting for first attempts");
                     failed_attempt()
@@ -159,10 +158,7 @@ fn retry_backoff_releases_four_handler_slots() {
         .recv_timeout(SAMPLE_TIMEOUT)
         .expect("independent handler runs during retry backoff");
     assert_eq!(
-        attempts
-            .iter()
-            .map(|count| count.load(Ordering::Acquire))
-            .sum::<usize>(),
+        attempts.iter().map(|count| count.load()).sum::<usize>(),
         HANDLER_SLOTS,
         "retry timers remain pending until the test advances the clock"
     );
@@ -174,7 +170,7 @@ fn retry_backoff_releases_four_handler_slots() {
             timeout: SAMPLE_TIMEOUT,
         })
         .expect("shutdown");
-    assert!(attempts.iter().all(|count| count.load(Ordering::Acquire) == 2));
+    assert!(attempts.iter().all(|count| count.load() == 2));
 }
 
 #[test]
@@ -236,18 +232,18 @@ impl EventSubscriptionSpi for TrackedSubscription {
             token.downcast_ref::<String>().expect("fake token identity").clone(),
             disposition,
         ));
-        if self.log.fail_permanently.load(Ordering::Acquire) || self.log.fail_once.swap(false, Ordering::AcqRel) {
+        if self.log.fail_permanently.load() || self.log.fail_once.swap(false) {
             return Err(SpiError::Operation {
                 provider_id: "retry-test".into(),
                 operation: "settle",
                 resource: None,
                 kind: "transient",
-                retryable: Some(!self.log.fail_permanently.load(Ordering::Acquire)),
+                retryable: Some(!self.log.fail_permanently.load()),
                 source: Box::new(io::Error::other("one settlement failure")),
             });
         }
         self.delegate.settle(token, disposition)?;
-        self.log.settled.fetch_add(1, Ordering::AcqRel);
+        self.log.settled.fetch_add(1);
         Ok(())
     }
     fn close(&mut self) -> Result<(), SpiError> {
@@ -315,7 +311,7 @@ fn publish_key(bus: &EventBus, topic: &Topic<u8>, value: u8) {
 #[test]
 fn test_retry_same_key_waits_for_final_settlement_and_reuses_token() {
     let (bus, log) = tracked_bus();
-    log.fail_once.store(true, Ordering::Release);
+    log.fail_once.store(true);
     let topic = Topic::<u8>::new("retry.lane").expect("topic");
     let observed = Arc::new(Mutex::new(Vec::new()));
     let received = observed.clone();
@@ -343,7 +339,7 @@ fn test_retry_same_key_waits_for_final_settlement_and_reuses_token() {
                     .push((value, delivery.context().retry_attempt()));
                 if value == 2 {
                     assert_eq!(
-                        handler_log.settled.load(Ordering::Acquire),
+                        handler_log.settled.load(),
                         1,
                         "successor cannot overtake settlement retry"
                     );
@@ -358,7 +354,7 @@ fn test_retry_same_key_waits_for_final_settlement_and_reuses_token() {
         .expect("subscription");
     publish_key(&bus, &topic, 1);
     publish_key(&bus, &topic, 2);
-    wait_for(|| log.settled.load(Ordering::Acquire) == 2);
+    wait_for(|| log.settled.load() == 2);
     let _ = bus
         .shutdown(ShutdownMode::Graceful {
             timeout: Duration::from_secs(2),
@@ -398,21 +394,19 @@ fn test_retry_cancellation_while_waiting_settles_once_without_another_attempt() 
                 .expect("request")
                 .with_options(options),
             move |_: Delivery<u8>| {
-                handler_calls.fetch_add(1, Ordering::AcqRel);
+                handler_calls.fetch_add(1);
                 failed_attempt()
             },
         )
         .expect("subscription");
     publish_key(&bus, &topic, 1);
     wait_for(|| {
-        calls.load(Ordering::Acquire) == 1
-            && bus.delivery_metrics().running_handlers == 0
-            && bus.delivery_metrics().queued == 1
+        calls.load() == 1 && bus.delivery_metrics().running_handlers == 0 && bus.delivery_metrics().queued == 1
     });
     cancellation.cancel();
-    wait_for(|| log.settled.load(Ordering::Acquire) == 1);
+    wait_for(|| log.settled.load() == 1);
     let _ = bus.shutdown(ShutdownMode::Immediate).expect("shutdown");
-    assert_eq!(calls.load(Ordering::Acquire), 1);
+    assert_eq!(calls.load(), 1);
     assert_eq!(log.calls.lock().expect("token calls").len(), 1);
     assert_idle(&bus);
 }
@@ -438,7 +432,7 @@ fn shutdown_waiting_retry(graceful: bool) {
                 .expect("request")
                 .with_options(options),
             move |_: Delivery<u8>| {
-                if handler_calls.fetch_add(1, Ordering::AcqRel) == 0 {
+                if handler_calls.fetch_add(1) == 0 {
                     failed_attempt()
                 } else {
                     Ok(())
@@ -448,9 +442,7 @@ fn shutdown_waiting_retry(graceful: bool) {
         .expect("subscription");
     publish_key(&bus, &topic, 1);
     wait_for(|| {
-        calls.load(Ordering::Acquire) == 1
-            && bus.delivery_metrics().running_handlers == 0
-            && bus.delivery_metrics().queued == 1
+        calls.load() == 1 && bus.delivery_metrics().running_handlers == 0 && bus.delivery_metrics().queued == 1
     });
     let mode = if graceful {
         ShutdownMode::Graceful {
@@ -460,8 +452,8 @@ fn shutdown_waiting_retry(graceful: bool) {
         ShutdownMode::Immediate
     };
     let _ = bus.shutdown(mode).expect("shutdown");
-    assert_eq!(calls.load(Ordering::Acquire), if graceful { 2 } else { 1 });
-    assert_eq!(log.settled.load(Ordering::Acquire), 1);
+    assert_eq!(calls.load(), if graceful { 2 } else { 1 });
+    assert_eq!(log.settled.load(), 1);
     let token_calls = log.calls.lock().expect("token calls");
     assert_eq!(token_calls.len(), 1);
     assert_eq!(
@@ -511,7 +503,7 @@ fn terminal_retry(panic_handler: bool, panic_rule: bool, decision: RetryDecision
             decision
         })
         .error_handler(move |_, _| {
-            error_calls.fetch_add(1, Ordering::AcqRel);
+            error_calls.fetch_add(1);
             FailureDirective::Retry
         })
         .build();
@@ -531,9 +523,9 @@ fn terminal_retry(panic_handler: bool, panic_rule: bool, decision: RetryDecision
         rx.recv_timeout(Duration::from_secs(2)).expect("failure diagnostic"),
         attempts
     );
-    wait_for(|| log.settled.load(Ordering::Acquire) == 1);
+    wait_for(|| log.settled.load() == 1);
     let _ = bus.shutdown(ShutdownMode::Immediate).expect("shutdown");
-    assert_eq!(errors.load(Ordering::Acquire), attempts as usize);
+    assert_eq!(errors.load(), attempts as usize);
     assert_eq!(log.calls.lock().expect("token calls").len(), 1);
     assert_idle(&bus);
 }
@@ -595,16 +587,12 @@ fn test_retry_immediate_shutdown_retains_running_slot_until_job_exit() {
         1,
         "shutdown cannot release a live job's H slot"
     );
-    assert_eq!(log.settled.load(Ordering::Acquire), 0);
+    assert_eq!(log.settled.load(), 0);
     wait_for(|| bus.delivery_metrics().reserved_receives == 0);
     thread::sleep(Duration::from_millis(80));
     release_tx.send(()).expect("release job");
     let _ = ticket.wait(Some(Duration::from_secs(3))).expect("shutdown completes");
-    assert_eq!(
-        log.settled.load(Ordering::Acquire),
-        1,
-        "failed running attempt is requeued once on stop"
-    );
+    assert_eq!(log.settled.load(), 1, "failed running attempt is requeued once on stop");
     assert_eq!(log.calls.lock().expect("token calls")[0].1, DeliveryDisposition::Retry);
     assert_idle(&bus);
 }
@@ -612,7 +600,7 @@ fn test_retry_immediate_shutdown_retains_running_slot_until_job_exit() {
 #[test]
 fn test_retry_terminal_settlement_failure_releases_credit_and_token() {
     let (bus, log) = tracked_bus();
-    log.fail_permanently.store(true, Ordering::Release);
+    log.fail_permanently.store(true);
     let topic = Topic::<u8>::new("retry.failed-settlement").expect("topic");
     let options = SubscribeOptions::builder()
         .retry_policy(
@@ -640,7 +628,7 @@ fn test_retry_terminal_settlement_failure_releases_credit_and_token() {
     publish_key(&bus, &topic, 1);
     wait_for(|| bus.delivery_metrics().settlement_terminal_failures == 1);
     let _ = bus.shutdown(ShutdownMode::Immediate).expect("shutdown");
-    assert_eq!(log.settled.load(Ordering::Acquire), 0);
+    assert_eq!(log.settled.load(), 0);
     assert_eq!(log.calls.lock().expect("token calls").len(), 1);
     assert_eq!(bus.delivery_metrics().completed, 0);
     assert_idle(&bus);
@@ -667,21 +655,19 @@ fn test_retry_subscription_cancel_requeues_waiting_token_once() {
                 .expect("request")
                 .with_options(options),
             move |_: Delivery<u8>| {
-                handler_calls.fetch_add(1, Ordering::AcqRel);
+                handler_calls.fetch_add(1);
                 failed_attempt()
             },
         )
         .expect("subscription");
     publish_key(&bus, &topic, 1);
     wait_for(|| {
-        calls.load(Ordering::Acquire) == 1
-            && bus.delivery_metrics().running_handlers == 0
-            && bus.delivery_metrics().queued == 1
+        calls.load() == 1 && bus.delivery_metrics().running_handlers == 0 && bus.delivery_metrics().queued == 1
     });
     subscription.cancel().expect("cancel");
     let _ = bus.shutdown(ShutdownMode::Immediate).expect("shutdown");
-    assert_eq!(calls.load(Ordering::Acquire), 1);
-    assert_eq!(log.settled.load(Ordering::Acquire), 1);
+    assert_eq!(calls.load(), 1);
+    assert_eq!(log.settled.load(), 1);
     assert_eq!(log.calls.lock().expect("token calls").len(), 1);
     assert_idle(&bus);
 }

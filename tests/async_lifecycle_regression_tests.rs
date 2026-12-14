@@ -9,6 +9,8 @@
 
 mod support;
 
+use qubit_atomic::atomic::primitive::AtomicBool;
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::future::Future;
 use std::future::poll_fn;
 use std::num::NonZeroUsize;
@@ -16,9 +18,6 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::Weak;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::task::Context;
 use std::task::Poll;
 use std::task::Wake;
@@ -61,7 +60,7 @@ struct DropProbe(Arc<AtomicBool>);
 
 impl Drop for DropProbe {
     fn drop(&mut self) {
-        self.0.store(true, Ordering::SeqCst);
+        self.0.store_seq_cst(true);
     }
 }
 
@@ -70,15 +69,12 @@ struct ShutdownOnDrop(Arc<AsyncEventBus>, Arc<AtomicBool>);
 impl Drop for ShutdownOnDrop {
     fn drop(&mut self) {
         let mut shutdown = Box::pin(self.0.shutdown(ShutdownMode::Immediate));
-        self.1.store(
-            matches!(
-                poll_once(shutdown.as_mut(), Waker::noop()),
-                Poll::Ready(Err(ShutdownError::Lifecycle(LifecycleError::WouldDeadlock {
-                    operation: "shutdown"
-                })))
-            ),
-            Ordering::SeqCst,
-        );
+        self.1.store_seq_cst(matches!(
+            poll_once(shutdown.as_mut(), Waker::noop()),
+            Poll::Ready(Err(ShutdownError::Lifecycle(LifecycleError::WouldDeadlock {
+                operation: "shutdown"
+            })))
+        ));
     }
 }
 
@@ -86,11 +82,11 @@ struct WakeCounter(AtomicUsize);
 
 impl Wake for WakeCounter {
     fn wake(self: Arc<Self>) {
-        self.0.fetch_add(1, Ordering::SeqCst);
+        self.0.seq_cst().fetch_add(1);
     }
 
     fn wake_by_ref(self: &Arc<Self>) {
-        self.0.fetch_add(1, Ordering::SeqCst);
+        self.0.seq_cst().fetch_add(1);
     }
 }
 
@@ -117,28 +113,28 @@ fn test_close_drains_all_started_handlers() {
             let started = started.clone();
             let finished = finished.clone();
             async move {
-                started.fetch_add(1, Ordering::SeqCst);
+                started.seq_cst().fetch_add(1);
                 poll_fn(|_| {
-                    if gates[*delivery.payload()].load(Ordering::SeqCst) {
+                    if gates[*delivery.payload()].load_seq_cst() {
                         Poll::Ready(())
                     } else {
                         Poll::Pending
                     }
                 })
                 .await;
-                finished.fetch_add(1, Ordering::SeqCst);
+                finished.seq_cst().fetch_add(1);
                 Ok::<(), DeliveryError>(())
             }
         }))
     };
     assert!(poll_once(run.as_mut(), Waker::noop()).is_pending());
-    assert_eq!(2, started.load(Ordering::SeqCst));
+    assert_eq!(2, started.load_seq_cst());
     drop(run);
 
-    gates[0].store(true, Ordering::SeqCst);
+    gates[0].store_seq_cst(true);
     let mut close = Box::pin(subscription.close());
     assert!(poll_once(close.as_mut(), Waker::noop()).is_pending());
-    assert_eq!(1, finished.load(Ordering::SeqCst));
+    assert_eq!(1, finished.load_seq_cst());
     drop(close);
 
     let mut close = Box::pin(subscription.close());
@@ -147,9 +143,9 @@ fn test_close_drains_all_started_handlers() {
     assert!(poll_once(shutdown.as_mut(), Waker::noop()).is_pending());
     drop(shutdown);
 
-    gates[1].store(true, Ordering::SeqCst);
+    gates[1].store_seq_cst(true);
     assert!(poll_once(close.as_mut(), Waker::noop()).is_ready());
-    assert_eq!(2, finished.load(Ordering::SeqCst));
+    assert_eq!(2, finished.load_seq_cst());
     let report = ready(bus.shutdown(ShutdownMode::Immediate)).expect("bus shutdown");
     assert_eq!(report.outcome, ShutdownOutcome::Complete);
     assert_eq!(report.known_abandoned_deliveries, 0);
@@ -178,7 +174,7 @@ fn test_successful_close_releases_handler_capture_and_keeps_metrics() {
     drop(run);
     drop(capture);
     assert!(capture_weak.upgrade().is_some());
-    assert!(!dropped.load(Ordering::SeqCst));
+    assert!(!dropped.load_seq_cst());
     let metrics = subscription.delivery_metrics();
     let run_state = subscription.run_state();
     assert_eq!(AsyncSubscriptionRunState::Paused, run_state);
@@ -187,7 +183,7 @@ fn test_successful_close_releases_handler_capture_and_keeps_metrics() {
     ready(subscription.close()).expect("subscription close");
 
     assert!(capture_weak.upgrade().is_none());
-    assert!(dropped.load(Ordering::SeqCst));
+    assert!(dropped.load_seq_cst());
     assert_eq!(metrics, subscription.delivery_metrics());
     assert_eq!(AsyncSubscriptionRunState::Stopped, subscription.run_state());
     assert_eq!(terminal_failure.is_some(), subscription.terminal_failure().is_some());
@@ -212,7 +208,7 @@ fn test_cancelled_run_retains_handler_and_resumes_with_it() {
             let _probe = probe.clone();
             let original_calls = original_calls.clone();
             async move {
-                original_calls.fetch_add(1, Ordering::SeqCst);
+                original_calls.seq_cst().fetch_add(1);
                 Ok::<(), DeliveryError>(())
             }
         }))
@@ -221,7 +217,7 @@ fn test_cancelled_run_retains_handler_and_resumes_with_it() {
     drop(run);
     drop(probe);
     assert!(probe_weak.upgrade().is_some());
-    assert!(!dropped.load(Ordering::SeqCst));
+    assert!(!dropped.load_seq_cst());
 
     let _ = ready(bus.publish(PublishRequest::new(topic, 7).expect("publish request"))).expect("publish");
     let replacement_dropped = Arc::new(AtomicBool::new(false));
@@ -235,26 +231,26 @@ fn test_cancelled_run_retains_handler_and_resumes_with_it() {
             let _replacement_probe = replacement_probe.clone();
             let replacement_calls = replacement_calls.clone();
             async move {
-                replacement_calls.fetch_add(1, Ordering::SeqCst);
+                replacement_calls.seq_cst().fetch_add(1);
                 Ok::<(), DeliveryError>(())
             }
         }))
     };
     for _ in 0..8 {
-        if replacement_calls.load(Ordering::SeqCst) != 0 {
+        if replacement_calls.load_seq_cst() != 0 {
             break;
         }
         assert!(poll_once(resumed.as_mut(), Waker::noop()).is_pending());
     }
-    assert_eq!(0, original_calls.load(Ordering::SeqCst));
-    assert_eq!(1, replacement_calls.load(Ordering::SeqCst));
+    assert_eq!(0, original_calls.load_seq_cst());
+    assert_eq!(1, replacement_calls.load_seq_cst());
     assert!(probe_weak.upgrade().is_none());
     assert!(replacement_probe_weak.upgrade().is_some());
     drop(resumed);
     drop(replacement_probe);
     ready(subscription.close()).expect("subscription close");
     assert!(replacement_probe_weak.upgrade().is_none());
-    assert!(replacement_dropped.load(Ordering::SeqCst));
+    assert!(replacement_dropped.load_seq_cst());
     let _ = ready(bus.shutdown(ShutdownMode::Immediate)).expect("bus shutdown");
 }
 
@@ -280,7 +276,7 @@ fn test_resuming_run_drops_replaced_handler_in_subscription_context() {
 
     let mut resumed = Box::pin(subscription.run(|_| async { Ok::<(), DeliveryError>(()) }));
     assert!(poll_once(resumed.as_mut(), Waker::noop()).is_pending());
-    assert!(nested_shutdown_was_rejected.load(Ordering::SeqCst));
+    assert!(nested_shutdown_was_rejected.load_seq_cst());
     drop(resumed);
     ready(subscription.close()).expect("subscription close");
     let report = ready(bus.shutdown(ShutdownMode::Immediate)).expect("bus shutdown");
@@ -319,7 +315,7 @@ fn test_replacing_handler_contains_old_capture_drop_panic_and_runs_new_handler()
     let calls = Arc::new(AtomicUsize::new(0));
     let new_calls = calls.clone();
     let mut resumed = Box::pin(subscription.run(move |_| {
-        new_calls.fetch_add(1, Ordering::SeqCst);
+        new_calls.seq_cst().fetch_add(1);
         async { Ok::<(), DeliveryError>(()) }
     }));
     assert!(
@@ -330,12 +326,12 @@ fn test_replacing_handler_contains_old_capture_drop_panic_and_runs_new_handler()
     );
     let _ = ready(bus.publish(PublishRequest::new(topic, 1).expect("publish request"))).expect("publish");
     for _ in 0..8 {
-        if calls.load(Ordering::SeqCst) > 0 {
+        if calls.load_seq_cst() > 0 {
             break;
         }
         let _ = poll_once(resumed.as_mut(), Waker::noop());
     }
-    assert_eq!(1, calls.load(Ordering::SeqCst));
+    assert_eq!(1, calls.load_seq_cst());
     assert!(diagnostics.lock().unwrap().iter().any(|entry| matches!(entry,
         qubit_event_bus::Diagnostic::InternalFailure { origin, message }
             if origin.as_ref() == "replaced_async_handler_drop"
@@ -373,9 +369,9 @@ fn test_replaced_handler_drop_waits_for_started_task_and_is_reported_once() {
             let gate = gate.clone();
             let started = started.clone();
             async move {
-                started.store(true, Ordering::SeqCst);
+                started.store_seq_cst(true);
                 poll_fn(|cx| {
-                    if gate.load(Ordering::SeqCst) {
+                    if gate.load_seq_cst() {
                         Poll::Ready(Ok::<(), DeliveryError>(()))
                     } else {
                         cx.waker().wake_by_ref();
@@ -390,11 +386,11 @@ fn test_replaced_handler_drop_waits_for_started_task_and_is_reported_once() {
     let _ = ready(bus.publish(PublishRequest::new(topic.clone(), 1).expect("request"))).expect("publish");
     for _ in 0..8 {
         let _ = poll_once(first_run.as_mut(), Waker::noop());
-        if started.load(Ordering::SeqCst) {
+        if started.load_seq_cst() {
             break;
         }
     }
-    assert!(started.load(Ordering::SeqCst), "old handler task started");
+    assert!(started.load_seq_cst(), "old handler task started");
     drop(first_run);
     drop(old);
 
@@ -404,11 +400,11 @@ fn test_replaced_handler_drop_waits_for_started_task_and_is_reported_once() {
     let replacement_calls = Arc::new(AtomicUsize::new(0));
     let replacement_calls_for_handler = replacement_calls.clone();
     let mut resumed = Box::pin(subscription.run(move |_| {
-        replacement_calls_for_handler.fetch_add(1, Ordering::SeqCst);
+        replacement_calls_for_handler.seq_cst().fetch_add(1);
         async { Ok::<(), DeliveryError>(()) }
     }));
     assert!(poll_once(resumed.as_mut(), Waker::noop()).is_pending());
-    gate.store(true, Ordering::SeqCst);
+    gate.store_seq_cst(true);
     let _ = ready(bus.publish(PublishRequest::new(topic.clone(), 2).expect("request"))).expect("publish");
     for _ in 0..16 {
         let _ = poll_once(resumed.as_mut(), Waker::noop());
@@ -420,7 +416,7 @@ fn test_replaced_handler_drop_waits_for_started_task_and_is_reported_once() {
         old_weak.upgrade().is_none(),
         "retired capture is released after task completion"
     );
-    assert_eq!(1, replacement_calls.load(Ordering::SeqCst));
+    assert_eq!(1, replacement_calls.load_seq_cst());
     assert_eq!(2, subscription.delivery_metrics().metrics.completed);
     assert_eq!(
         1,
@@ -629,11 +625,11 @@ fn test_failed_close_retains_handler_until_successful_retry() {
         Err(LifecycleError::SubscriptionClose(_))
     ));
     assert!(probe_weak.upgrade().is_some());
-    assert!(!dropped.load(Ordering::SeqCst));
+    assert!(!dropped.load_seq_cst());
 
     ready(subscription.close()).expect("successful close retry");
     assert!(probe_weak.upgrade().is_none());
-    assert!(dropped.load(Ordering::SeqCst));
+    assert!(dropped.load_seq_cst());
     assert!(matches!(
         ready(bus.shutdown(ShutdownMode::Immediate)),
         Err(ShutdownError::SubscriptionClose(_))
@@ -665,7 +661,7 @@ fn test_bus_shutdown_releases_handler_capture() {
     let _ = ready(bus.shutdown(ShutdownMode::Immediate)).expect("bus shutdown");
 
     assert!(probe_weak.upgrade().is_none());
-    assert!(dropped.load(Ordering::SeqCst));
+    assert!(dropped.load_seq_cst());
 }
 
 #[test]
@@ -693,11 +689,11 @@ fn test_natural_receive_close_then_subscription_close_releases_handler_capture()
     assert!(matches!(poll_once(run.as_mut(), Waker::noop()), Poll::Ready(Ok(()))));
     drop(run);
     assert!(probe_weak.upgrade().is_none());
-    assert!(dropped.load(Ordering::SeqCst));
+    assert!(dropped.load_seq_cst());
 
     ready(subscription.close()).expect("subscription close after provider EOF");
     assert!(probe_weak.upgrade().is_none());
-    assert!(dropped.load(Ordering::SeqCst));
+    assert!(dropped.load_seq_cst());
     let _ = ready(bus.shutdown(ShutdownMode::Immediate)).expect("bus shutdown");
 }
 
@@ -753,22 +749,22 @@ fn test_close_rejects_bus_already_closing_after_cancelled_shutdown() {
             let finished = finished.clone();
             let gate = gate.clone();
             async move {
-                started.fetch_add(1, Ordering::SeqCst);
+                started.seq_cst().fetch_add(1);
                 poll_fn(|_| {
-                    if gate.load(Ordering::SeqCst) {
+                    if gate.load_seq_cst() {
                         Poll::Ready(())
                     } else {
                         Poll::Pending
                     }
                 })
                 .await;
-                finished.fetch_add(1, Ordering::SeqCst);
+                finished.seq_cst().fetch_add(1);
                 Ok::<(), DeliveryError>(())
             }
         }))
     };
     assert!(poll_once(run.as_mut(), Waker::noop()).is_pending());
-    assert_eq!(1, started.load(Ordering::SeqCst));
+    assert_eq!(1, started.load_seq_cst());
     drop(run);
 
     let mut shutdown = Box::pin(bus.shutdown(ShutdownMode::Immediate));
@@ -776,9 +772,9 @@ fn test_close_rejects_bus_already_closing_after_cancelled_shutdown() {
     drop(shutdown);
 
     assert!(matches!(ready(subscription.close()), Err(LifecycleError::Closed)));
-    assert_eq!(0, finished.load(Ordering::SeqCst));
+    assert_eq!(0, finished.load_seq_cst());
 
-    gate.store(true, Ordering::SeqCst);
+    gate.store_seq_cst(true);
     let report = ready(bus.shutdown(ShutdownMode::Immediate)).expect("retry bus shutdown");
     assert_eq!(report.outcome, ShutdownOutcome::Complete);
     assert!(matches!(ready(subscription.close()), Err(LifecycleError::Closed)));
@@ -799,7 +795,7 @@ fn test_close_rejects_bus_after_graceful_shutdown_timeout() {
             let gate = gate.clone();
             async move {
                 poll_fn(|_| {
-                    if gate.load(Ordering::SeqCst) {
+                    if gate.load_seq_cst() {
                         Poll::Ready(())
                     } else {
                         Poll::Pending
@@ -823,7 +819,7 @@ fn test_close_rejects_bus_after_graceful_shutdown_timeout() {
     drop(run);
     assert!(matches!(ready(subscription.close()), Err(LifecycleError::Closed)));
 
-    gate.store(true, Ordering::SeqCst);
+    gate.store_seq_cst(true);
     let report = ready(bus.shutdown(ShutdownMode::Immediate)).expect("retry bus shutdown");
     assert_eq!(report.outcome, ShutdownOutcome::Complete);
 }
@@ -900,7 +896,7 @@ fn test_admission_wakes_successor_after_coalesced_permit_releases() {
             let gate_a = gate_a.clone();
             async move {
                 poll_fn(|_| {
-                    if gate_a.load(Ordering::SeqCst) {
+                    if gate_a.load_seq_cst() {
                         Poll::Ready(())
                     } else {
                         Poll::Pending
@@ -919,7 +915,7 @@ fn test_admission_wakes_successor_after_coalesced_permit_releases() {
             let gate_b = gate_b.clone();
             async move {
                 poll_fn(|_| {
-                    if gate_b.load(Ordering::SeqCst) {
+                    if gate_b.load_seq_cst() {
                         Poll::Ready(())
                     } else {
                         Poll::Pending
@@ -936,7 +932,7 @@ fn test_admission_wakes_successor_after_coalesced_permit_releases() {
             let gate_c = gate_c.clone();
             async move {
                 poll_fn(|_| {
-                    if gate_c.load(Ordering::SeqCst) {
+                    if gate_c.load_seq_cst() {
                         Poll::Ready(())
                     } else {
                         Poll::Pending
@@ -955,14 +951,14 @@ fn test_admission_wakes_successor_after_coalesced_permit_releases() {
     assert!(poll_once(run_b.as_mut(), &waker_b).is_pending());
     assert!(poll_once(run_c.as_mut(), &waker_c).is_pending());
 
-    gate_a.store(true, Ordering::SeqCst);
+    gate_a.store_seq_cst(true);
     assert!(poll_once(run_a.as_mut(), Waker::noop()).is_pending());
     assert!(poll_once(run_b.as_mut(), &waker_b).is_pending());
     assert!(poll_once(run_c.as_mut(), &waker_c).is_pending());
-    assert!(wakes_c.0.load(Ordering::SeqCst) > 0);
+    assert!(wakes_c.0.load_seq_cst() > 0);
 
-    gate_b.store(true, Ordering::SeqCst);
-    gate_c.store(true, Ordering::SeqCst);
+    gate_b.store_seq_cst(true);
+    gate_c.store_seq_cst(true);
     drop(run_a);
     drop(run_b);
     drop(run_c);

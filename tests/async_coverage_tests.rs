@@ -9,6 +9,8 @@
 
 mod support;
 
+use qubit_atomic::atomic::primitive::AtomicBool;
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::collections::VecDeque;
 use std::future::Future;
 use std::future::pending as pending_future;
@@ -18,9 +20,6 @@ use std::num::NonZeroUsize;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 use std::task::Context;
 use std::task::Poll;
@@ -185,7 +184,7 @@ impl AsyncEventBusSpi for PublisherCoverageSpi {
     }
 
     fn publish<'a>(&'a self, message: OutboundMessage) -> SpiFuture<'a, Result<PublishAcknowledgement, SpiError>> {
-        let attempt = self.attempts.fetch_add(1, Ordering::AcqRel);
+        let attempt = self.attempts.fetch_add(1);
         self.payload_was_encoded
             .lock()
             .expect("test state mutex must not be poisoned")
@@ -281,7 +280,7 @@ fn test_async_publisher_retries_a_retryable_failure_then_succeeds() {
 
     let receipt = block_on(bus.publish(request)).expect("second async attempt should succeed");
     assert_eq!(receipt.input_event_id().as_str().len(), 36);
-    assert_eq!(spi.attempts.load(Ordering::Acquire), 2);
+    assert_eq!(spi.attempts.load(), 2);
     let _ = block_on(bus.shutdown(ShutdownMode::Immediate)).expect("event bus shutdown must complete");
 }
 
@@ -560,7 +559,7 @@ fn test_async_global_publisher_interceptor_edits_only_validated_headers() {
         .expect("test publish request must be valid");
 
     let _ = block_on(bus.publish(request)).expect("global interceptor allows publish");
-    assert_eq!(spi.attempts.load(Ordering::Acquire), 1);
+    assert_eq!(spi.attempts.load(), 1);
     let _ = block_on(bus.shutdown(ShutdownMode::Immediate)).expect("event bus shutdown must complete");
 }
 
@@ -729,7 +728,7 @@ fn test_async_encoded_publisher_sends_encoded_payload_and_skips_spi_on_codec_fai
             .expect("test state mutex must not be poisoned"),
         [true]
     );
-    assert_eq!(spi.attempts.load(Ordering::Acquire), 1);
+    assert_eq!(spi.attempts.load(), 1);
     let _ = block_on(bus.shutdown(ShutdownMode::Immediate)).expect("event bus shutdown must complete");
 
     let failing_spi = Arc::new(PublisherCoverageSpi::new(PayloadModes::Encoded, 0, false));
@@ -749,7 +748,7 @@ fn test_async_encoded_publisher_sends_encoded_payload_and_skips_spi_on_codec_fai
     ))
     .expect_err("codec failure must be returned as a publish error");
     assert!(matches!(error.cause(), PublishError::Codec(CodecError::Encode { .. })));
-    assert_eq!(failing_spi.attempts.load(Ordering::Acquire), 0);
+    assert_eq!(failing_spi.attempts.load(), 0);
     let _ = block_on(failing_bus.shutdown(ShutdownMode::Immediate)).expect("event bus shutdown must complete");
 }
 
@@ -904,7 +903,7 @@ impl AsyncEventBusSpi for CloseFailingSpi {
     }
 
     fn shutdown<'a>(&'a self, _mode: ShutdownMode) -> SpiFuture<'a, Result<ShutdownOutcome, SpiError>> {
-        let attempt = self.provider_shutdown_attempts.fetch_add(1, Ordering::AcqRel);
+        let attempt = self.provider_shutdown_attempts.fetch_add(1);
         if self.pending_provider_shutdown_once && attempt == 0 {
             Box::pin(async { pending_future::<Result<ShutdownOutcome, SpiError>>().await })
         } else if self.fail_provider_shutdown_once && attempt == 0 {
@@ -944,7 +943,7 @@ struct CloseFailingReceiver {
 
 impl AsyncEventSubscriptionSpi for CloseFailingReceiver {
     fn receive<'a>(&'a mut self, _timeout: Duration) -> SpiFuture<'a, Result<ReceiveOutcome, SpiError>> {
-        self.receives.fetch_add(1, Ordering::AcqRel);
+        self.receives.fetch_add(1);
         if self.deliver_count > 0 {
             self.deliver_count -= 1;
             let token = SettlementToken::new(self.subscription_id, "unsettled-close-failure");
@@ -960,13 +959,13 @@ impl AsyncEventSubscriptionSpi for CloseFailingReceiver {
         _token: &SettlementToken,
         _disposition: DeliveryDisposition,
     ) -> SpiFuture<'a, Result<(), SpiError>> {
-        self.settlement_calls.fetch_add(1, Ordering::AcqRel);
+        self.settlement_calls.fetch_add(1);
         Box::pin(async { Ok(()) })
     }
 
     fn close<'a>(&'a mut self) -> SpiFuture<'a, Result<(), SpiError>> {
-        self.total_close_attempts.fetch_add(1, Ordering::AcqRel);
-        let attempt = self.close_attempts.fetch_add(1, Ordering::AcqRel);
+        self.total_close_attempts.fetch_add(1);
+        let attempt = self.close_attempts.fetch_add(1);
         let fail_every_close = self.fail_every_close;
         let close_succeeds_immediately = self.close_succeeds_immediately;
         let panic_on_secondary_close_error_drop = self.panic_on_secondary_close_error_drop;
@@ -1021,7 +1020,7 @@ impl std::error::Error for DropShutdownErrorSource {}
 
 impl Drop for DropShutdownErrorSource {
     fn drop(&mut self) {
-        self.drops.fetch_add(1, Ordering::AcqRel);
+        self.drops.fetch_add(1);
         self.probe.check_nested_shutdown();
         assert!(!self.panic_on_drop, "secondary close error source drop panic");
     }
@@ -1042,13 +1041,13 @@ impl Future for CancellableReceive {
 
 impl Drop for CancellableReceive {
     fn drop(&mut self) {
-        self.dropped.fetch_add(1, Ordering::AcqRel);
+        self.dropped.fetch_add(1);
     }
 }
 
 impl Drop for CloseFailingReceiver {
     fn drop(&mut self) {
-        let previous = self.receiver_drops.fetch_add(1, Ordering::AcqRel);
+        let previous = self.receiver_drops.fetch_add(1);
         if self.panic_on_first_receiver_drop && previous == 0 {
             panic!("terminal receiver drop probe");
         }
@@ -1242,10 +1241,10 @@ fn test_cancelled_shutdown_retry_preserves_one_canonical_close_failure() {
         "provider shutdown remains pending"
     );
     drop(shutdown);
-    assert_eq!(spi.provider_shutdown_attempts.load(Ordering::Acquire), 1);
-    assert_eq!(spi.close_attempts.load(Ordering::Acquire), 2);
+    assert_eq!(spi.provider_shutdown_attempts.load(), 1);
+    assert_eq!(spi.close_attempts.load(), 2);
     assert_eq!(
-        spi.receiver_drops.load(Ordering::Acquire),
+        spi.receiver_drops.load(),
         0,
         "cancelled provider shutdown must retain the receiver"
     );
@@ -1268,19 +1267,15 @@ fn test_cancelled_shutdown_retry_preserves_one_canonical_close_failure() {
         first_source,
         std::error::Error::source(retried_failure.error()).expect("SPI source remains retained"),
     ));
-    assert_eq!(spi.provider_shutdown_attempts.load(Ordering::Acquire), 2);
-    assert_eq!(spi.close_attempts.load(Ordering::Acquire), 3);
+    assert_eq!(spi.provider_shutdown_attempts.load(), 2);
+    assert_eq!(spi.close_attempts.load(), 3);
     assert_eq!(
-        spi.receiver_drops.load(Ordering::Acquire),
+        spi.receiver_drops.load(),
         1,
         "successful provider retry disposes the receiver"
     );
     assert_one_nested_shutdown_rejected(&drop_probe);
-    assert_eq!(
-        source_drops.load(Ordering::Acquire),
-        1,
-        "discarded retry source drops once"
-    );
+    assert_eq!(source_drops.load(), 1, "discarded retry source drops once");
     drop(subscription);
 }
 
@@ -1324,10 +1319,10 @@ fn test_shutdown_keeps_first_close_error_when_later_error_drop_panics() {
         first_source,
         std::error::Error::source(shutdown_failure.error()).expect("original source retained"),
     ));
-    assert_eq!(source_drops.load(Ordering::Acquire), 1);
-    assert_eq!(spi.provider_shutdown_attempts.load(Ordering::Acquire), 1);
-    assert_eq!(spi.receiver_drops.load(Ordering::Acquire), 1);
-    assert_eq!(spi.close_attempts.load(Ordering::Acquire), 2);
+    assert_eq!(source_drops.load(), 1);
+    assert_eq!(spi.provider_shutdown_attempts.load(), 1);
+    assert_eq!(spi.receiver_drops.load(), 1);
+    assert_eq!(spi.close_attempts.load(), 2);
     assert_one_nested_shutdown_rejected(&drop_probe);
 }
 
@@ -1450,11 +1445,7 @@ fn test_shutdown_disposes_failed_close_session_after_provider_termination() {
     }));
     assert!(poll_once(run.as_mut()).is_pending(), "runner waits for a receive");
     drop(run);
-    assert_eq!(
-        handler_drops.load(Ordering::Acquire),
-        0,
-        "paused session retains its handler"
-    );
+    assert_eq!(handler_drops.load(), 0, "paused session retains its handler");
 
     let Err(ShutdownError::SubscriptionClose(errors)) = block_on(bus.shutdown(ShutdownMode::Immediate)) else {
         panic!("receiver close failure remains observable after provider shutdown");
@@ -1464,17 +1455,9 @@ fn test_shutdown_disposes_failed_close_session_after_provider_termination() {
         errors.iter().next().expect("one close failure").error().kind(),
         "close_failed"
     );
-    assert_eq!(spi.provider_shutdown_attempts.load(Ordering::Acquire), 1);
-    assert_eq!(
-        spi.receiver_drops.load(Ordering::Acquire),
-        1,
-        "terminal shutdown releases receiver"
-    );
-    assert_eq!(
-        handler_drops.load(Ordering::Acquire),
-        1,
-        "terminal shutdown releases handler capture"
-    );
+    assert_eq!(spi.provider_shutdown_attempts.load(), 1);
+    assert_eq!(spi.receiver_drops.load(), 1, "terminal shutdown releases receiver");
+    assert_eq!(handler_drops.load(), 1, "terminal shutdown releases handler capture");
     assert!(
         subscription.terminal_failure().is_none(),
         "disposal retains the observable terminal state"
@@ -1490,16 +1473,12 @@ fn test_shutdown_disposes_failed_close_session_after_provider_termination() {
     };
     assert_eq!(repeated_errors.len(), 1);
     assert_eq!(
-        spi.provider_shutdown_attempts.load(Ordering::Acquire),
+        spi.provider_shutdown_attempts.load(),
         1,
         "closed provider is not called again"
     );
-    assert_eq!(
-        spi.receiver_drops.load(Ordering::Acquire),
-        1,
-        "receiver is disposed once"
-    );
-    assert_eq!(handler_drops.load(Ordering::Acquire), 1, "handler is disposed once");
+    assert_eq!(spi.receiver_drops.load(), 1, "receiver is disposed once");
+    assert_eq!(handler_drops.load(), 1, "handler is disposed once");
     assert_one_nested_shutdown_rejected(&receiver_probe);
     assert_one_nested_shutdown_rejected(&handler_probe);
 }
@@ -1522,8 +1501,8 @@ fn test_shutdown_disposes_unstarted_failed_close_session_after_provider_terminat
         panic!("receiver close failure remains observable after provider shutdown");
     };
     assert_eq!(errors.len(), 1);
-    assert_eq!(spi.provider_shutdown_attempts.load(Ordering::Acquire), 1);
-    assert_eq!(spi.receiver_drops.load(Ordering::Acquire), 1);
+    assert_eq!(spi.provider_shutdown_attempts.load(), 1);
+    assert_eq!(spi.receiver_drops.load(), 1);
     assert_eq!(
         subscription.run_state(),
         qubit_event_bus::facade::AsyncSubscriptionRunState::Stopped
@@ -1533,8 +1512,8 @@ fn test_shutdown_disposes_unstarted_failed_close_session_after_provider_terminat
         panic!("closed shutdown retains the original close error");
     };
     assert_eq!(repeated_errors.len(), 1);
-    assert_eq!(spi.provider_shutdown_attempts.load(Ordering::Acquire), 1);
-    assert_eq!(spi.receiver_drops.load(Ordering::Acquire), 1);
+    assert_eq!(spi.provider_shutdown_attempts.load(), 1);
+    assert_eq!(spi.receiver_drops.load(), 1);
 }
 
 #[test]
@@ -1565,7 +1544,7 @@ fn test_shutdown_finishes_terminal_disposal_after_receiver_drop_panic() {
     }))
     .expect_err("terminal receiver destructor must propagate its panic");
     assert_eq!(panic.downcast_ref::<&str>(), Some(&"terminal receiver drop probe"));
-    assert_eq!(spi.receiver_drops.load(Ordering::Acquire), 2);
+    assert_eq!(spi.receiver_drops.load(), 2);
     let report = bus.shutdown_report().expect("terminal report");
     assert_eq!(report.outcome, ShutdownOutcome::Complete);
 
@@ -1576,7 +1555,7 @@ fn test_shutdown_finishes_terminal_disposal_after_receiver_drop_panic() {
     let mut subscriber_ids: Vec<_> = errors.iter().map(|failure| failure.subscriber_id().as_str()).collect();
     subscriber_ids.sort_unstable();
     assert_eq!(subscriber_ids, ["terminal-panic-first", "terminal-panic-second"]);
-    assert_eq!(spi.provider_shutdown_attempts.load(Ordering::Acquire), 1);
+    assert_eq!(spi.provider_shutdown_attempts.load(), 1);
     assert_eq!(bus.shutdown_report(), Some(report));
     drop((first, second));
 }
@@ -1618,17 +1597,17 @@ fn test_terminal_session_disposal_preserves_unsettled_delivery_semantics() {
         let handler = handler_gate.clone();
         let runner = spawn(move || {
             block_on(subscription.run(move |_| {
-                observed_handler_calls.fetch_add(1, Ordering::AcqRel);
+                observed_handler_calls.fetch_add(1);
                 handler.clone()
             }))
         });
         for _ in 0..100_000 {
-            if handler_calls.load(Ordering::Acquire) == 1 && spi.receives.load(Ordering::Acquire) == 2 {
+            if handler_calls.load() == 1 && spi.receives.load() == 2 {
                 break;
             }
             std::thread::yield_now();
         }
-        if handler_calls.load(Ordering::Acquire) != 1 || spi.receives.load(Ordering::Acquire) != 2 {
+        if handler_calls.load() != 1 || spi.receives.load() != 2 {
             handler_gate.release();
             let _ = runner.join();
             panic!("expected one active handler and a second buffered delivery");
@@ -1648,16 +1627,16 @@ fn test_terminal_session_disposal_preserves_unsettled_delivery_semantics() {
         };
         assert_eq!(errors.len(), 1);
         assert_eq!(
-            handler_calls.load(Ordering::Acquire),
+            handler_calls.load(),
             1,
             "the buffered delivery never starts its handler"
         );
         assert_eq!(
-            spi.settlement_calls.load(Ordering::Acquire),
+            spi.settlement_calls.load(),
             1,
             "only the completed first delivery settles; disposal does not settle the buffered token"
         );
-        assert_eq!(spi.provider_shutdown_attempts.load(Ordering::Acquire), 1);
+        assert_eq!(spi.provider_shutdown_attempts.load(), 1);
     }
 }
 
@@ -1681,9 +1660,9 @@ fn test_provider_shutdown_failure_preserves_failed_close_session_until_retry() {
 
     let error = block_on(bus.shutdown(ShutdownMode::Immediate)).expect_err("first provider shutdown fails");
     assert!(matches!(error, ShutdownError::Spi(_)));
-    assert_eq!(spi.provider_shutdown_attempts.load(Ordering::Acquire), 1);
+    assert_eq!(spi.provider_shutdown_attempts.load(), 1);
     assert_eq!(
-        spi.receiver_drops.load(Ordering::Acquire),
+        spi.receiver_drops.load(),
         0,
         "failed provider shutdown retains receiver"
     );
@@ -1697,25 +1676,21 @@ fn test_provider_shutdown_failure_preserves_failed_close_session_until_retry() {
         panic!("retry terminates provider and returns the retained receiver close error");
     };
     assert_eq!(errors.len(), 1);
-    assert_eq!(spi.provider_shutdown_attempts.load(Ordering::Acquire), 2);
-    assert_eq!(
-        spi.receiver_drops.load(Ordering::Acquire),
-        1,
-        "successful retry disposes receiver"
-    );
+    assert_eq!(spi.provider_shutdown_attempts.load(), 2);
+    assert_eq!(spi.receiver_drops.load(), 1, "successful retry disposes receiver");
     let Err(ShutdownError::SubscriptionClose(repeated_errors)) = block_on(bus.shutdown(ShutdownMode::Immediate)) else {
         panic!("closed shutdown retains close error");
     };
     assert_eq!(repeated_errors.len(), 1);
-    assert_eq!(spi.provider_shutdown_attempts.load(Ordering::Acquire), 2);
-    assert_eq!(spi.receiver_drops.load(Ordering::Acquire), 1);
+    assert_eq!(spi.provider_shutdown_attempts.load(), 2);
+    assert_eq!(spi.receiver_drops.load(), 1);
 }
 
 struct DropCounter(Arc<AtomicUsize>);
 
 impl Drop for DropCounter {
     fn drop(&mut self) {
-        self.0.fetch_add(1, Ordering::AcqRel);
+        self.0.fetch_add(1);
     }
 }
 
@@ -1727,7 +1702,7 @@ struct ReleaseGate {
 
 impl ReleaseGate {
     fn release(&self) {
-        self.released.store(true, Ordering::Release);
+        self.released.store(true);
         if let Some(waker) = self.waker.lock().expect("release gate lock").take() {
             waker.wake();
         }
@@ -1738,11 +1713,11 @@ impl Future for ReleaseGate {
     type Output = Result<(), DeliveryError>;
 
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
-        if self.released.load(Ordering::Acquire) {
+        if self.released.load() {
             return Poll::Ready(Ok(()));
         }
         *self.waker.lock().expect("release gate lock") = Some(cx.waker().clone());
-        if self.released.load(Ordering::Acquire) {
+        if self.released.load() {
             Poll::Ready(Ok(()))
         } else {
             Poll::Pending
@@ -1773,12 +1748,12 @@ fn test_shutdown_aggregates_multiple_async_subscription_close_failures() {
     });
 
     for _ in 0..1_000 {
-        if spi.receives.load(Ordering::Acquire) == 2 {
+        if spi.receives.load() == 2 {
             break;
         }
         sleep(Duration::from_millis(10));
     }
-    assert_eq!(spi.receives.load(Ordering::Acquire), 2);
+    assert_eq!(spi.receives.load(), 2);
 
     let shutdown = block_on(bus.shutdown(ShutdownMode::Immediate));
     for runner in runners {
@@ -1848,9 +1823,9 @@ fn test_failed_receiver_close_can_be_retried_and_drop_releases_the_receiver() {
             Err(LifecycleError::SubscriptionClose(_))
         ));
         subscription.close().await.expect("second close succeeds");
-        assert_eq!(spi.close_attempts.load(Ordering::Acquire), 2);
+        assert_eq!(spi.close_attempts.load(), 2);
         drop(subscription);
-        assert_eq!(spi.receiver_drops.load(Ordering::Acquire), 1);
+        assert_eq!(spi.receiver_drops.load(), 1);
         assert!(matches!(
             bus.shutdown(ShutdownMode::Immediate).await,
             Err(ShutdownError::SubscriptionClose(errors)) if errors.len() == 1
@@ -1873,13 +1848,13 @@ fn test_dropping_unrun_subscription_releases_receiver_without_async_close() {
             .await
             .expect("async subscription must be created");
         drop(subscription);
-        assert_eq!(spi.close_attempts.load(Ordering::Acquire), 0);
-        assert_eq!(spi.receiver_drops.load(Ordering::Acquire), 1);
+        assert_eq!(spi.close_attempts.load(), 0);
+        assert_eq!(spi.receiver_drops.load(), 1);
         let _ = bus
             .shutdown(ShutdownMode::Immediate)
             .await
             .expect("event bus shutdown must complete");
-        assert_eq!(spi.close_attempts.load(Ordering::Acquire), 0);
+        assert_eq!(spi.close_attempts.load(), 0);
     });
 }
 
@@ -1896,12 +1871,12 @@ fn test_shutdown_cancels_pending_receive_before_closing_receiver() {
             .expect("async subscription must be created");
     let runner = std::thread::spawn(move || block_on(subscription.run(|_| async { Ok(()) })));
     for _ in 0..100 {
-        if spi.receives.load(Ordering::Acquire) != 0 {
+        if spi.receives.load() != 0 {
             break;
         }
         sleep(Duration::from_millis(2));
     }
-    assert_eq!(spi.receives.load(Ordering::Acquire), 1);
+    assert_eq!(spi.receives.load(), 1);
 
     let shutdown = block_on(bus.shutdown(ShutdownMode::Immediate));
     assert!(matches!(shutdown, Err(ShutdownError::SubscriptionClose(_))));
@@ -1911,9 +1886,9 @@ fn test_shutdown_cancels_pending_receive_before_closing_receiver() {
             .expect("subscription runner thread must not panic")
             .is_err()
     );
-    assert_eq!(spi.receive_future_drops.load(Ordering::Acquire), 1);
+    assert_eq!(spi.receive_future_drops.load(), 1);
     assert!(
-        (1..=2).contains(&spi.close_attempts.load(Ordering::Acquire)),
+        (1..=2).contains(&spi.close_attempts.load()),
         "the runner and shutdown may race to make the first safe close retry"
     );
 }
@@ -1957,9 +1932,9 @@ fn test_close_during_shutdown_reports_closed_for_a_nonrunning_subscription() {
             let release = release_by_handler.clone();
             let waker = waker_by_handler.clone();
             async move {
-                started.store(true, Ordering::Release);
+                started.store(true);
                 poll_fn(move |cx| {
-                    if release.load(Ordering::Acquire) {
+                    if release.load() {
                         Poll::Ready(Ok(()))
                     } else {
                         *waker.lock().expect("test state mutex must not be poisoned") = Some(cx.waker().clone());
@@ -1971,12 +1946,12 @@ fn test_close_during_shutdown_reports_closed_for_a_nonrunning_subscription() {
         }))
     });
     for _ in 0..100 {
-        if handler_started.load(Ordering::Acquire) {
+        if handler_started.load() {
             break;
         }
         sleep(Duration::from_millis(2));
     }
-    assert!(handler_started.load(Ordering::Acquire));
+    assert!(handler_started.load());
 
     let mut shutdown = Box::pin(bus.shutdown(ShutdownMode::Immediate));
     assert!(matches!(poll_once(shutdown.as_mut()), Poll::Pending));
@@ -1996,7 +1971,7 @@ fn test_close_during_shutdown_reports_closed_for_a_nonrunning_subscription() {
         .count();
     assert_eq!(closes_after, closes_before);
 
-    release_handler.store(true, Ordering::Release);
+    release_handler.store(true);
     if let Some(waker) = handler_waker
         .lock()
         .expect("test state mutex must not be poisoned")
@@ -2044,9 +2019,9 @@ fn test_graceful_shutdown_timeout_is_reported_and_immediate_shutdown_can_resume(
             let release = release_by_handler.clone();
             let waker = waker_by_handler.clone();
             async move {
-                started.store(true, Ordering::Release);
+                started.store(true);
                 poll_fn(move |cx| {
-                    if release.load(Ordering::Acquire) {
+                    if release.load() {
                         Poll::Ready(Ok(()))
                     } else {
                         *waker.lock().expect("test state mutex must not be poisoned") = Some(cx.waker().clone());
@@ -2058,12 +2033,12 @@ fn test_graceful_shutdown_timeout_is_reported_and_immediate_shutdown_can_resume(
         }))
     });
     for _ in 0..100 {
-        if handler_started.load(Ordering::Acquire) {
+        if handler_started.load() {
             break;
         }
         sleep(Duration::from_millis(2));
     }
-    assert!(handler_started.load(Ordering::Acquire));
+    assert!(handler_started.load());
 
     let timeout = Duration::from_secs(5);
     let mut graceful = Box::pin(bus.shutdown(ShutdownMode::Graceful { timeout }));
@@ -2077,7 +2052,7 @@ fn test_graceful_shutdown_timeout_is_reported_and_immediate_shutdown_can_resume(
         Poll::Ready(Err(ShutdownError::TimedOut { timeout: elapsed })) if elapsed == timeout
     ));
 
-    release_handler.store(true, Ordering::Release);
+    release_handler.store(true);
     if let Some(waker) = handler_waker
         .lock()
         .expect("test state mutex must not be poisoned")
@@ -2194,7 +2169,7 @@ impl AsyncEventSubscriptionSpi for DeadLetterCaptureReceiver {
         _token: &SettlementToken,
         _disposition: DeliveryDisposition,
     ) -> SpiFuture<'a, Result<(), SpiError>> {
-        self.settlements.fetch_add(1, Ordering::AcqRel);
+        self.settlements.fetch_add(1);
         Box::pin(async { Ok(()) })
     }
 
@@ -2260,7 +2235,7 @@ fn test_async_dead_letter_publish_uses_configured_destination_and_reserved_marke
             .lock()
             .expect("test state mutex must not be poisoned")
             .is_empty()
-            && spi.settlements.load(Ordering::Acquire) == 1
+            && spi.settlements.load() == 1
         {
             break;
         }
@@ -2271,7 +2246,7 @@ fn test_async_dead_letter_publish_uses_configured_destination_and_reserved_marke
         [("async.dead".to_owned(), true)],
         "dead-letter publication must use the configured topic and reserved marker"
     );
-    assert_eq!(spi.settlements.load(Ordering::Acquire), 1);
+    assert_eq!(spi.settlements.load(), 1);
     let _ = block_on(bus.shutdown(ShutdownMode::Immediate)).expect("event bus shutdown must complete");
     runner
         .join()
@@ -2340,7 +2315,7 @@ fn test_async_dead_letter_publish_uses_configured_destination_and_reserved_marke
             .lock()
             .expect("test state mutex must not be poisoned")
             .is_empty()
-            && string_spi.settlements.load(Ordering::Acquire) == 1
+            && string_spi.settlements.load() == 1
         {
             break;
         }
@@ -2422,7 +2397,7 @@ fn test_async_dead_letter_publish_uses_configured_destination_and_reserved_marke
             .lock()
             .expect("test state mutex must not be poisoned")
             .is_empty()
-            && non_clone_spi.settlements.load(Ordering::Acquire) == 1
+            && non_clone_spi.settlements.load() == 1
         {
             break;
         }
@@ -2469,7 +2444,7 @@ fn test_async_filter_false_bypasses_handler_and_filter_panic_rejects_delivery() 
         let observed = delivery_failed.clone();
         let _observer = bus.observe_diagnostics(move |diagnostic| {
             if matches!(diagnostic, Diagnostic::DeliveryFailed { .. }) {
-                observed.store(true, Ordering::Release);
+                observed.store(true);
             }
         });
         let options = SubscribeOptions::<u32>::builder()
@@ -2498,19 +2473,19 @@ fn test_async_filter_false_bypasses_handler_and_filter_panic_rejects_delivery() 
             let calls = handler_calls.clone();
             let runner = spawn(move || {
                 block_on(subscription.run(move |_| {
-                    calls.fetch_add(1, Ordering::AcqRel);
+                    calls.fetch_add(1);
                     async { Ok(()) }
                 }))
             });
             let deadline = Instant::now() + Duration::from_secs(5);
-            while (spi.settlement_count() == 0 || (panic_filter && !delivery_failed.load(Ordering::Acquire)))
+            while (spi.settlement_count() == 0 || (panic_filter && !delivery_failed.load()))
                 && Instant::now() < deadline
             {
                 sleep(Duration::from_millis(2));
             }
             assert!(spi.settlement_count() > 0, "delivery must be settled");
             assert!(
-                !panic_filter || delivery_failed.load(Ordering::Acquire),
+                !panic_filter || delivery_failed.load(),
                 "filter panic must be diagnosed"
             );
             let dispositions = spi.settlement_dispositions();
@@ -2522,11 +2497,7 @@ fn test_async_filter_false_bypasses_handler_and_filter_panic_rejects_delivery() 
                 .join()
                 .expect("subscription runner thread must not panic")
                 .expect("subscription run must finish cleanly");
-            (
-                handler_calls.load(Ordering::Acquire),
-                dispositions,
-                delivery_failed.load(Ordering::Acquire),
-            )
+            (handler_calls.load(), dispositions, delivery_failed.load())
         })
     }
 
@@ -2555,11 +2526,11 @@ fn test_async_error_handler_panic_is_diagnosed_and_delivery_is_rejected() {
         spi.clone(),
     )
     .expect("valid provider capabilities");
-    let internal_failure = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let internal_failure = Arc::new(qubit_atomic::atomic::primitive::AtomicBool::new(false));
     let observed = internal_failure.clone();
     let _observer = bus.observe_diagnostics(move |diagnostic| {
         if matches!(diagnostic, Diagnostic::InternalFailure { .. }) {
-            observed.store(true, Ordering::Release);
+            observed.store(true);
         }
     });
     let options = SubscribeOptions::<u32>::builder()
@@ -2586,16 +2557,13 @@ fn test_async_error_handler_panic_is_diagnosed_and_delivery_is_rejected() {
         }))
     });
     let deadline = Instant::now() + Duration::from_secs(5);
-    while (spi.settlement_count() == 0 || !internal_failure.load(Ordering::Acquire)) && Instant::now() < deadline {
+    while (spi.settlement_count() == 0 || !internal_failure.load()) && Instant::now() < deadline {
         sleep(Duration::from_millis(2));
     }
     assert!(spi.settlement_count() > 0, "delivery must be settled");
-    assert!(
-        internal_failure.load(Ordering::Acquire),
-        "error handler panic must be diagnosed"
-    );
+    assert!(internal_failure.load(), "error handler panic must be diagnosed");
     assert_eq!(spi.settlement_dispositions(), [DeliveryDisposition::Reject]);
-    assert!(internal_failure.load(Ordering::Acquire));
+    assert!(internal_failure.load());
     let _ = block_on(bus.shutdown(ShutdownMode::Immediate)).expect("event bus shutdown must complete");
     runner
         .join()

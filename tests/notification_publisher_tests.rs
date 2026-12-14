@@ -9,6 +9,7 @@
 
 mod notification;
 
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::collections::VecDeque;
 use std::env;
 use std::hint::black_box;
@@ -21,8 +22,6 @@ use std::sync::Condvar;
 use std::sync::Mutex;
 use std::sync::OnceLock;
 use std::sync::Weak;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
@@ -370,7 +369,7 @@ fn test_notification_publisher_close_is_idempotent_and_does_not_close_bus() {
     publisher.close().unwrap();
     publisher.close().unwrap();
     assert!(matches!(publisher.try_publish("late".into()), Err(TryPublishError::Closed(value)) if value == "late"));
-    assert_eq!(0, spi.shutdown_calls.load(Ordering::Acquire));
+    assert_eq!(0, spi.shutdown_calls.load());
     let error = publisher.try_publish("again".into()).unwrap_err();
     assert_eq!("notification publisher is closed", error.to_string());
     assert_eq!("Closed(..)", format!("{error:?}"));
@@ -894,7 +893,7 @@ impl EventBusSpi for GatedSpi {
             .downcast_ref::<String>()
             .expect("test notification payload has the expected type")
             .clone();
-        let call = self.publish_count.fetch_add(1, Ordering::AcqRel);
+        let call = self.publish_count.fetch_add(1);
         if call == 0 {
             if let Some(sender) = self.entered_sender.lock().unwrap().take() {
                 sender.send(event.clone()).unwrap();
@@ -928,7 +927,7 @@ impl EventBusSpi for GatedSpi {
     }
 
     fn shutdown(&self, _: ShutdownMode) -> Result<ShutdownOutcome, SpiError> {
-        self.shutdown_calls.fetch_add(1, Ordering::AcqRel);
+        self.shutdown_calls.fetch_add(1);
         Ok(ShutdownOutcome::Complete)
     }
 }

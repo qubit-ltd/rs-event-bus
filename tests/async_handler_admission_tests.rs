@@ -9,15 +9,14 @@
 
 mod support;
 
+use qubit_atomic::atomic::primitive::AtomicBool;
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::future::Future;
 use std::future::poll_fn;
 use std::io::Error;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::task::Context;
 use std::task::Poll;
 use std::task::Wake;
@@ -168,10 +167,10 @@ fn middleware_gate(stop: Stop, retry: bool) {
                 let entered = entered.clone();
                 let release = release.clone();
                 Box::pin(async move {
-                    let attempt = entered.fetch_add(1, Ordering::SeqCst) + 1;
+                    let attempt = entered.seq_cst().fetch_add(1) + 1;
                     if attempt == gate_attempt {
                         poll_fn(|_| {
-                            if release.load(Ordering::SeqCst) {
+                            if release.load_seq_cst() {
                                 Poll::Ready(())
                             } else {
                                 Poll::Pending
@@ -186,7 +185,7 @@ fn middleware_gate(stop: Stop, retry: bool) {
         .error_handler({
             let failures = failures.clone();
             move |_, _| {
-                failures.fetch_add(1, Ordering::SeqCst);
+                failures.seq_cst().fetch_add(1);
                 FailureDirective::Retry
             }
         });
@@ -204,7 +203,7 @@ fn middleware_gate(stop: Stop, retry: bool) {
     let calls = Arc::new(AtomicUsize::new(0));
     let observed = calls.clone();
     let mut run = Box::pin(sub.run(move |_| {
-        let call = observed.fetch_add(1, Ordering::SeqCst);
+        let call = observed.seq_cst().fetch_add(1);
         async move {
             if retry && call == 0 {
                 Err(DeliveryError::Handler {
@@ -216,9 +215,9 @@ fn middleware_gate(stop: Stop, retry: bool) {
         }
     }));
     poll_pending(run.as_mut());
-    assert_eq!(entered.load(Ordering::SeqCst), gate_attempt);
+    assert_eq!(entered.load_seq_cst(), gate_attempt);
     let prior = usize::from(retry);
-    assert_eq!(calls.load(Ordering::SeqCst), prior);
+    assert_eq!(calls.load_seq_cst(), prior);
     let mut shutdown = None;
     match stop {
         Stop::Immediate | Stop::Graceful => {
@@ -247,7 +246,7 @@ fn middleware_gate(stop: Stop, retry: bool) {
             Some(SubscriptionStopReason::Provider { .. })
         ));
     }
-    release.store(true, Ordering::SeqCst);
+    release.store_seq_cst(true);
     let mut run_result = Poll::Pending;
     let replacements = Arc::new(AtomicUsize::new(0));
     if let Some(shutdown) = shutdown.as_mut() {
@@ -262,7 +261,7 @@ fn middleware_gate(stop: Stop, retry: bool) {
     } else {
         let replaced = replacements.clone();
         let mut resumed = Box::pin(sub.run(move |_| {
-            replaced.fetch_add(1, Ordering::SeqCst);
+            replaced.seq_cst().fetch_add(1);
             async { Ok(()) }
         }));
         for _ in 0..64 {
@@ -275,17 +274,17 @@ fn middleware_gate(stop: Stop, retry: bool) {
     }
     let admitted = matches!(stop, Stop::Graceful | Stop::Pause);
     assert_eq!(
-        calls.load(Ordering::SeqCst),
+        calls.load_seq_cst(),
         prior + usize::from(admitted),
         "actual factory must be gated on every attempt"
     );
     assert_eq!(
-        replacements.load(Ordering::SeqCst),
+        replacements.load_seq_cst(),
         0,
         "pause retains original middleware and handler"
     );
     assert_eq!(
-        failures.load(Ordering::SeqCst),
+        failures.load_seq_cst(),
         prior,
         "denial must not become a subscriber failure or DLQ request"
     );
@@ -381,7 +380,7 @@ fn test_filter_stop_cannot_authorize_handler_or_settlement() {
         let observed = calls.clone();
         let runner = std::thread::spawn(move || {
             block_on(sub.run(move |_| {
-                observed.fetch_add(1, Ordering::SeqCst);
+                observed.seq_cst().fetch_add(1);
                 async { Ok(()) }
             }))
         });
@@ -393,7 +392,7 @@ fn test_filter_stop_cannot_authorize_handler_or_settlement() {
         continue_filter.send(()).expect("filter continues");
         let _ = block_on(shutdown).expect("external shutdown");
         runner.join().expect("runner thread").expect("stopped runner");
-        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        assert_eq!(calls.load_seq_cst(), 0);
         assert_eq!(fake.settlement_count(), 0);
     }
 }
@@ -402,7 +401,7 @@ struct PanickingDropPayload(Arc<AtomicUsize>);
 
 impl Drop for PanickingDropPayload {
     fn drop(&mut self) {
-        self.0.fetch_add(1, Ordering::SeqCst);
+        self.0.seq_cst().fetch_add(1);
         panic!("filter panic payload destructor panicked");
     }
 }
@@ -447,7 +446,7 @@ fn filter_panic_payload_stop(cancel_retry: bool) {
                 .expect("test driver releases filter");
             if cancel_retry {
                 cancellation.cancel();
-                cancelled.fetch_add(1, Ordering::SeqCst);
+                cancelled.seq_cst().fetch_add(1);
             }
             std::panic::panic_any(PanickingDropPayload(payload_drops.clone()));
         }
@@ -460,7 +459,7 @@ fn filter_panic_payload_stop(cancel_retry: bool) {
     builder = builder.error_handler({
         let failures = failures.clone();
         move |_, _| {
-            failures.fetch_add(1, Ordering::SeqCst);
+            failures.seq_cst().fetch_add(1);
             FailureDirective::Retry
         }
     });
@@ -472,7 +471,7 @@ fn filter_panic_payload_stop(cancel_retry: bool) {
     let observed = handlers.clone();
     let runner = std::thread::spawn(move || {
         block_on(sub.run(move |_| {
-            observed.fetch_add(1, Ordering::SeqCst);
+            observed.seq_cst().fetch_add(1);
             async { Ok(()) }
         }))
     });
@@ -487,19 +486,19 @@ fn filter_panic_payload_stop(cancel_retry: bool) {
     } else {
         continue_filter.send(()).expect("release filter");
         for _ in 0..300 {
-            if payload_drops.load(Ordering::SeqCst) == 1 {
+            if payload_drops.load_seq_cst() == 1 {
                 break;
             }
             std::thread::sleep(Duration::from_millis(5));
         }
-        assert_eq!(payload_drops.load(Ordering::SeqCst), 1);
+        assert_eq!(payload_drops.load_seq_cst(), 1);
         let _ = block_on(bus.shutdown(ShutdownMode::Immediate)).expect("application shutdown");
     }
     runner.join().expect("runner thread").expect("stopped runner");
-    assert_eq!(payload_drops.load(Ordering::SeqCst), 1);
-    assert_eq!(cancelled.load(Ordering::SeqCst), usize::from(cancel_retry));
-    assert_eq!(handlers.load(Ordering::SeqCst), 0);
-    assert_eq!(failures.load(Ordering::SeqCst), 0);
+    assert_eq!(payload_drops.load_seq_cst(), 1);
+    assert_eq!(cancelled.load_seq_cst(), usize::from(cancel_retry));
+    assert_eq!(handlers.load_seq_cst(), 0);
+    assert_eq!(failures.load_seq_cst(), 0);
     assert_eq!(fake.settlement_count(), 0);
 }
 

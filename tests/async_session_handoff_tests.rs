@@ -9,13 +9,12 @@
 
 mod support;
 
+use qubit_atomic::atomic::primitive::AtomicBool;
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::task::Context;
 use std::task::Poll;
 use std::task::RawWaker;
@@ -66,10 +65,10 @@ fn test_canceled_runner_hands_session_to_resumed_runner() {
             let completion = Arc::clone(&completion);
             let calls = Arc::clone(&calls);
             async move {
-                started.store(true, Ordering::Release);
-                calls.fetch_add(1, Ordering::AcqRel);
+                started.store(true);
+                calls.fetch_add(1);
                 std::future::poll_fn(|cx| {
-                    if completion.load(Ordering::Acquire) {
+                    if completion.load() {
                         std::task::Poll::Ready(Ok(()))
                     } else {
                         cx.waker().wake_by_ref();
@@ -82,23 +81,20 @@ fn test_canceled_runner_hands_session_to_resumed_runner() {
 
         for _ in 0..100 {
             let _ = poll_once(first_runner.as_mut());
-            if first_started.load(Ordering::Acquire) {
+            if first_started.load() {
                 break;
             }
             std::thread::sleep(Duration::from_millis(1));
         }
-        assert!(
-            first_started.load(Ordering::Acquire),
-            "first runner entered its handler"
-        );
+        assert!(first_started.load(), "first runner entered its handler");
         drop(first_runner);
 
-        allow_completion.store(true, Ordering::Release);
+        allow_completion.store(true);
         let replacement_calls = Arc::new(AtomicUsize::new(0));
         let replacement_calls_in_runner = Arc::clone(&replacement_calls);
         let runner = std::thread::spawn(move || {
             block_on(subscription.run(move |_| {
-                replacement_calls_in_runner.fetch_add(1, Ordering::AcqRel);
+                replacement_calls_in_runner.fetch_add(1);
                 async { Ok::<(), DeliveryError>(()) }
             }))
         });
@@ -109,8 +105,8 @@ fn test_canceled_runner_hands_session_to_resumed_runner() {
             }
             std::thread::sleep(Duration::from_millis(2));
         }
-        assert_eq!(1, handler_calls.load(Ordering::Acquire));
-        assert_eq!(0, replacement_calls.load(Ordering::Acquire));
+        assert_eq!(1, handler_calls.load());
+        assert_eq!(0, replacement_calls.load());
         let _report = bus.shutdown(ShutdownMode::Immediate).await.expect("shutdown");
         runner.join().expect("runner thread").expect("runner completion");
     });
@@ -131,23 +127,20 @@ unsafe fn clone_drop_panic_waker(data: *const ()) -> RawWaker {
 unsafe fn wake_drop_panic_waker(data: *const ()) {
     // SAFETY: wake consumes this RawWaker's owned Arc reference.
     let state = unsafe { Arc::<DropPanicState>::from_raw(data.cast()) };
-    state.wakes.fetch_add(1, Ordering::Relaxed);
+    state.wakes.relaxed().fetch_add(1);
 }
 
 unsafe fn wake_drop_panic_waker_by_ref(data: *const ()) {
     // SAFETY: wake_by_ref borrows the live Arc allocation.
     let state = unsafe { &*data.cast::<DropPanicState>() };
-    state.wakes.fetch_add(1, Ordering::Relaxed);
+    state.wakes.relaxed().fetch_add(1);
 }
 
 unsafe fn drop_raw_panic_waker(data: *const ()) {
     // SAFETY: drop consumes this RawWaker's owned Arc reference.
     let state = unsafe { Arc::<DropPanicState>::from_raw(data.cast()) };
-    state.drops.fetch_add(1, Ordering::Relaxed);
-    assert!(
-        !state.panic_on_drop.load(Ordering::Relaxed),
-        "intentional waker drop panic"
-    );
+    state.drops.relaxed().fetch_add(1);
+    assert!(!state.panic_on_drop.load_relaxed(), "intentional waker drop panic");
 }
 
 static DROP_PANIC_WAKER_VTABLE: RawWakerVTable = RawWakerVTable::new(
@@ -192,7 +185,7 @@ unsafe fn wake_reentry_waker_by_ref(_: *const ()) {}
 unsafe fn drop_reentry_waker(data: *const ()) {
     // SAFETY: drop consumes this RawWaker's owned Arc reference.
     let state = unsafe { Arc::<ReentryWakerState>::from_raw(data.cast()) };
-    if !state.fired.swap(true, Ordering::AcqRel) {
+    if !state.fired.swap(true) {
         let mut run = Box::pin(state.subscription.run(|_| async { Ok::<(), DeliveryError>(()) }));
         let result = match poll_once(run.as_mut()) {
             Poll::Pending => ReentryResult::Pending,
@@ -315,11 +308,11 @@ fn test_run_handoff_contains_waker_drop_panics_and_preserves_session() {
         let allow_resumed_completion = Arc::new(AtomicBool::new(false));
         let allow_completion_in_runner = Arc::clone(&allow_resumed_completion);
         let mut waiting_runner = Box::pin(subscription.run(move |_| {
-            resumed_calls_in_runner.fetch_add(1, Ordering::AcqRel);
+            resumed_calls_in_runner.fetch_add(1);
             let allow_completion = Arc::clone(&allow_completion_in_runner);
             async move {
                 std::future::poll_fn(|cx| {
-                    if allow_completion.load(Ordering::Acquire) {
+                    if allow_completion.load() {
                         Poll::Ready(Ok(()))
                     } else {
                         cx.waker().wake_by_ref();
@@ -353,15 +346,15 @@ fn test_run_handoff_contains_waker_drop_panics_and_preserves_session() {
             Future::poll(Pin::as_mut(&mut waiting_runner), &mut new_context),
             Poll::Pending
         ));
-        assert_eq!(1, old_state.drops.load(Ordering::Relaxed));
+        assert_eq!(1, old_state.drops.load_relaxed());
 
         drop(first_runner);
-        assert_eq!(1, new_state.wakes.load(Ordering::Relaxed));
+        assert_eq!(1, new_state.wakes.load_relaxed());
         let _receipt = bus
             .publish(PublishRequest::new(topic, 7).expect("publish request"))
             .await
             .expect("publish");
-        new_state.panic_on_drop.store(true, Ordering::Relaxed);
+        new_state.panic_on_drop.store_relaxed(true);
         for attempt in 0..100 {
             let resumed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 Future::poll(Pin::as_mut(&mut waiting_runner), &mut new_context)
@@ -371,18 +364,18 @@ fn test_run_handoff_contains_waker_drop_panics_and_preserves_session() {
                 Poll::Pending
             ));
             if attempt == 0 {
-                new_state.panic_on_drop.store(false, Ordering::Relaxed);
+                new_state.panic_on_drop.store_relaxed(false);
             }
-            if resumed_calls.load(Ordering::Acquire) == 1 {
+            if resumed_calls.load() == 1 {
                 break;
             }
             std::thread::sleep(Duration::from_millis(1));
         }
-        assert_eq!(1, resumed_calls.load(Ordering::Acquire));
+        assert_eq!(1, resumed_calls.load());
 
-        allow_resumed_completion.store(true, Ordering::Release);
-        old_state.panic_on_drop.store(false, Ordering::Relaxed);
-        new_state.panic_on_drop.store(false, Ordering::Relaxed);
+        allow_resumed_completion.store(true);
+        old_state.panic_on_drop.store_relaxed(false);
+        new_state.panic_on_drop.store_relaxed(false);
         drop(waiting_runner);
         drop(old_waker);
         drop(new_waker);

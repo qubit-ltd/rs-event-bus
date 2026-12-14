@@ -9,6 +9,7 @@
 
 mod support;
 
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::any::TypeId;
 use std::env;
 use std::fs;
@@ -18,8 +19,6 @@ use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::sync::Barrier;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 use std::task::Context;
 use std::task::Poll;
@@ -103,7 +102,7 @@ impl Timer for GatedTimer {
     }
 
     fn at(&self, deadline: MonotonicInstant) -> Result<TimerFuture, TimeError> {
-        self.calls.fetch_add(1, Ordering::Relaxed);
+        self.calls.relaxed().fetch_add(1);
         self.registered.send(()).map_err(|error| TimeError::TimerUnavailable {
             source: qubit_clock::TimerUnavailableError::BackendUnavailable {
                 backend: "test",
@@ -138,7 +137,7 @@ impl Timer for CountingFailureTimer {
     }
 
     fn at(&self, _: MonotonicInstant) -> Result<TimerFuture, TimeError> {
-        self.calls.fetch_add(1, Ordering::Relaxed);
+        self.calls.relaxed().fetch_add(1);
         Err(TimeError::TimerUnavailable {
             source: qubit_clock::TimerUnavailableError::BackendUnavailable {
                 backend: "test",
@@ -292,7 +291,7 @@ fn test_async_local_delayed_publish_checks_rejections_before_timer() {
     )))
     .unwrap_err();
     assert_async_pre_admission_error(&error, "provider_closed");
-    assert_eq!(0, closed_timer.calls.load(Ordering::Relaxed));
+    assert_eq!(0, closed_timer.calls.load_relaxed());
 
     let (conflict, conflict_timer) = make_spi(LocalEventBusConfig::new().queue_capacity(1));
     let mut receiver = block_on(conflict.subscribe(spi_request_with_type(
@@ -310,7 +309,7 @@ fn test_async_local_delayed_publish_checks_rejections_before_timer() {
     )))
     .unwrap_err();
     assert_async_pre_admission_error(&error, "topic_type_conflict");
-    assert_eq!(0, conflict_timer.calls.load(Ordering::Relaxed));
+    assert_eq!(0, conflict_timer.calls.load_relaxed());
     assert!(matches!(
         block_on(receiver.receive(Duration::ZERO)).unwrap(),
         ReceiveOutcome::TimedOut
@@ -333,7 +332,7 @@ fn test_async_local_delayed_publish_checks_rejections_before_timer() {
     )))
     .unwrap_err();
     assert_async_pre_admission_error(&error, "missing_native_payload_weight");
-    assert_eq!(0, weighted_timer.calls.load(Ordering::Relaxed));
+    assert_eq!(0, weighted_timer.calls.load_relaxed());
     assert!(matches!(
         block_on(receiver.receive(Duration::ZERO)).unwrap(),
         ReceiveOutcome::TimedOut
@@ -360,7 +359,7 @@ fn test_async_local_delayed_publish_checks_rejections_before_timer() {
         qubit_event_bus::error::SpiError::Publish { source, .. }
             if source.downcast_ref::<TimeError>().is_some_and(|e| matches!(e, TimeError::TimerUnavailable { .. }))
     ));
-    assert_eq!(1, valid_timer.calls.load(Ordering::Relaxed));
+    assert_eq!(1, valid_timer.calls.load_relaxed());
     assert!(matches!(
         block_on(receiver.receive(Duration::ZERO)).unwrap(),
         ReceiveOutcome::TimedOut
@@ -424,7 +423,7 @@ fn test_async_local_delayed_publish_rechecks_shutdown_after_timer_registration()
     continue_tx.send(()).unwrap();
     let error = publisher.join().unwrap().unwrap_err();
     assert_async_pre_admission_error(&error, "provider_closed");
-    assert_eq!(1, timer.calls.load(Ordering::Relaxed));
+    assert_eq!(1, timer.calls.load_relaxed());
     assert!(matches!(
         block_on(receiver.receive(Duration::ZERO)).unwrap(),
         ReceiveOutcome::Closed
@@ -481,7 +480,7 @@ fn test_async_local_graceful_reuses_cached_outcome_after_timer_error() {
         ShutdownOutcome::Complete,
         block_on(spi.shutdown(ShutdownMode::Immediate)).unwrap()
     );
-    assert_eq!(1, timer.calls.load(Ordering::Relaxed));
+    assert_eq!(1, timer.calls.load_relaxed());
     assert!(matches!(
         block_on(receiver.receive(Duration::ZERO)).unwrap(),
         ReceiveOutcome::Closed
@@ -526,7 +525,7 @@ fn test_async_local_graceful_reuses_cached_outcome_after_timer_error() {
         ShutdownOutcome::Complete,
         block_on(spi.shutdown(ShutdownMode::Immediate)).unwrap()
     );
-    assert_eq!(1, timer.calls.load(Ordering::Relaxed));
+    assert_eq!(1, timer.calls.load_relaxed());
 }
 
 #[test]
@@ -1231,11 +1230,11 @@ fn test_manual_clock_controls_delayed_async_local_delivery() {
 
     impl Wake for NotificationCounter {
         fn wake(self: Arc<Self>) {
-            self.0.fetch_add(1, Ordering::Relaxed);
+            self.0.relaxed().fetch_add(1);
         }
 
         fn wake_by_ref(self: &Arc<Self>) {
-            self.0.fetch_add(1, Ordering::Relaxed);
+            self.0.relaxed().fetch_add(1);
         }
     }
 
@@ -1270,20 +1269,20 @@ fn test_manual_clock_controls_delayed_async_local_delivery() {
     let finite_waker = Waker::from(Arc::clone(&finite_notifications));
     let mut finite_context = Context::from_waker(&finite_waker);
     assert!(Future::poll(finite.as_mut(), &mut finite_context).is_pending());
-    let finite_baseline = finite_notifications.0.load(Ordering::Relaxed);
+    let finite_baseline = finite_notifications.0.load_relaxed();
     clock
         .advance(Duration::from_secs(3_599))
         .expect("clock advances before receive deadline");
     assert_eq!(
         finite_baseline,
-        finite_notifications.0.load(Ordering::Relaxed),
+        finite_notifications.0.load_relaxed(),
         "finite receive must not be notified before its timeout"
     );
     clock
         .advance(Duration::from_secs(1))
         .expect("clock advances to receive deadline");
     assert!(
-        finite_notifications.0.load(Ordering::Relaxed) > finite_baseline,
+        finite_notifications.0.load_relaxed() > finite_baseline,
         "finite receive must be notified before it is polled again"
     );
     assert!(matches!(
@@ -1298,20 +1297,20 @@ fn test_manual_clock_controls_delayed_async_local_delivery() {
     let delivery_waker = Waker::from(Arc::clone(&delivery_notifications));
     let mut delivery_context = Context::from_waker(&delivery_waker);
     assert!(Future::poll(receive.as_mut(), &mut delivery_context).is_pending());
-    let delivery_baseline = delivery_notifications.0.load(Ordering::Relaxed);
+    let delivery_baseline = delivery_notifications.0.load_relaxed();
     clock
         .advance(Duration::from_secs(3_599))
         .expect("clock advances before delivery time");
     assert_eq!(
         delivery_baseline,
-        delivery_notifications.0.load(Ordering::Relaxed),
+        delivery_notifications.0.load_relaxed(),
         "indefinite receive must not be notified before delivery"
     );
     clock
         .advance(Duration::from_secs(1))
         .expect("clock advances to delivery time");
     assert!(
-        delivery_notifications.0.load(Ordering::Relaxed) > delivery_baseline,
+        delivery_notifications.0.load_relaxed() > delivery_baseline,
         "indefinite receive must be notified before it is polled again"
     );
     let Poll::Ready(Ok(ReceiveOutcome::Message(message))) = Future::poll(receive.as_mut(), &mut delivery_context)

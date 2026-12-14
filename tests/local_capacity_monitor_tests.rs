@@ -362,11 +362,11 @@ fn test_fanout_retries_count_each_rejected_target() {
     assert!(monitor.snapshot().outstanding_count <= 1);
 }
 
-struct DropProbe(std::sync::Arc<std::sync::atomic::AtomicBool>);
+struct DropProbe(std::sync::Arc<qubit_atomic::atomic::primitive::AtomicBool>);
 
 impl Drop for DropProbe {
     fn drop(&mut self) {
-        self.0.store(true, std::sync::atomic::Ordering::SeqCst);
+        self.0.store_seq_cst(true);
     }
 }
 
@@ -387,29 +387,29 @@ fn test_monitor_releases_payload_after_provider_shutdown() {
             },
         )
         .unwrap();
-    let dropped = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let dropped = std::sync::Arc::new(qubit_atomic::atomic::primitive::AtomicBool::new(false));
     let _ = bus
         .publish(PublishRequest::new(topic, DropProbe(dropped.clone())).unwrap())
         .unwrap();
     entered_rx.recv_timeout(Duration::from_secs(2)).unwrap();
-    assert!(!dropped.load(std::sync::atomic::Ordering::SeqCst));
+    assert!(!dropped.load_seq_cst());
     release_tx.send(()).unwrap();
     drop(subscription);
     let _ = bus.shutdown(ShutdownMode::Immediate).unwrap();
     drop(bus);
     assert_eq!(monitor.snapshot().outstanding_count, 0);
-    assert!(dropped.load(std::sync::atomic::Ordering::SeqCst));
+    assert!(dropped.load_seq_cst());
 }
 
 // There is no deterministic public closed-target test: local subscription
 // close unregisters its queue before the next publish. Only the race between
 // close and an already enumerated destination reaches that rejection branch.
 
-struct StopWritersOnDrop(std::sync::Arc<std::sync::atomic::AtomicBool>);
+struct StopWritersOnDrop(std::sync::Arc<qubit_atomic::atomic::primitive::AtomicBool>);
 
 impl Drop for StopWritersOnDrop {
     fn drop(&mut self) {
-        self.0.store(true, std::sync::atomic::Ordering::Release);
+        self.0.store(true);
     }
 }
 
@@ -425,13 +425,13 @@ fn test_concurrent_publications_respect_provider_count_limit() {
     let (entered_tx, entered_rx) = mpsc::channel();
     let (release_tx, release_rx) = mpsc::channel();
     let release_rx = std::sync::Mutex::new(release_rx);
-    let first_delivery = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let first_delivery = std::sync::Arc::new(qubit_atomic::atomic::primitive::AtomicBool::new(true));
     let first_delivery_for_handler = first_delivery.clone();
     let subscription = bus
         .subscribe(
             SubscribeRequest::new("concurrent-monitor", topic.clone()).unwrap(),
             move |_| {
-                if first_delivery_for_handler.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                if first_delivery_for_handler.seq_cst().swap(false) {
                     entered_tx.send(()).unwrap();
                     release_rx.lock().unwrap().recv().unwrap();
                 }
@@ -453,7 +453,7 @@ fn test_concurrent_publications_respect_provider_count_limit() {
     let _ = bus.publish(weighted_publish(0)).unwrap();
     entered_rx.recv_timeout(Duration::from_secs(2)).unwrap();
 
-    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let stop = std::sync::Arc::new(qubit_atomic::atomic::primitive::AtomicBool::new(false));
     let _stop_on_panic = StopWritersOnDrop(stop.clone());
     let (active_tx, active_rx) = mpsc::channel();
     let (done_tx, done_rx) = mpsc::channel();
@@ -484,7 +484,7 @@ fn test_concurrent_publications_respect_provider_count_limit() {
             publish(writer * 10_000);
             active_tx.send(()).unwrap();
             let mut item = 0;
-            while !stop.load(std::sync::atomic::Ordering::Acquire) {
+            while !stop.load() {
                 publish(writer * 10_000 + item + 1);
                 item += 1;
             }
@@ -503,7 +503,7 @@ fn test_concurrent_publications_respect_provider_count_limit() {
         assert!(snapshot.outstanding_count <= snapshot.max_total_outstanding);
         assert!(snapshot.outstanding_weight_bytes <= weight_limit.get());
     }
-    stop.store(true, std::sync::atomic::Ordering::Release);
+    stop.store(true);
     for _ in 0..4 {
         done_rx
             .recv_timeout(Duration::from_secs(5))

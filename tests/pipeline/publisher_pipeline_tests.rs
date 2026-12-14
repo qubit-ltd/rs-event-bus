@@ -7,12 +7,11 @@
 // =============================================================================
 //! Public facade checks for publisher interceptor ordering and drop behavior.
 
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::io::Error;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 
 use qubit_event_bus::CodecError;
 use qubit_event_bus::EventBus;
@@ -177,7 +176,7 @@ fn test_native_payload_weight_after_interceptors_is_retained_across_retries() {
                 )))
             })
             .native_payload_weight(move |payload| {
-                callback_calls.fetch_add(1, Ordering::SeqCst);
+                callback_calls.seq_cst().fetch_add(1);
                 assert_eq!(payload, "transformed");
                 NonZeroUsize::new(payload.len()).expect("nonempty transformed payload")
             })
@@ -192,7 +191,7 @@ fn test_native_payload_weight_after_interceptors_is_retained_across_retries() {
                 .with_options(options),
             )
             .expect("retry succeeds");
-        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert_eq!(calls.load_seq_cst(), 1);
         let messages = probe.messages.lock().expect("probe lock");
         assert_eq!(messages.len(), 2);
         for message in messages.iter() {

@@ -10,10 +10,9 @@
 
 mod support;
 
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering as AtomicOrdering;
 use std::sync::mpsc;
 use std::time::Duration;
 use std::time::Instant;
@@ -187,13 +186,13 @@ struct ClosedAfterTwoReceiver {
 }
 impl EventSubscriptionSpi for ClosedAfterTwoReceiver {
     fn receive(&mut self, timeout: Duration) -> Result<ReceiveOutcome, SpiError> {
-        if self.receives.load(AtomicOrdering::SeqCst) == 2 {
+        if self.receives.load_seq_cst() == 2 {
             self.outcomes.lock().expect("receive log lock").push("Closed");
             return Ok(ReceiveOutcome::Closed);
         }
         let outcome = self.inner.receive(timeout)?;
         if matches!(outcome, ReceiveOutcome::Message(_)) {
-            self.receives.fetch_add(1, AtomicOrdering::SeqCst);
+            self.receives.seq_cst().fetch_add(1);
             self.outcomes.lock().expect("receive log lock").push("Message");
         }
         Ok(outcome)
@@ -202,7 +201,7 @@ impl EventSubscriptionSpi for ClosedAfterTwoReceiver {
         self.inner.settle(token, disposition)
     }
     fn close(&mut self) -> Result<(), SpiError> {
-        self.closes.fetch_add(1, AtomicOrdering::SeqCst);
+        self.closes.seq_cst().fetch_add(1);
         self.inner.close()
     }
 }
@@ -234,12 +233,12 @@ fn test_natural_closed_observation() {
             SubscribeRequest::new("natural-closed", Topic::<u32>::new("test.topic").expect("valid topic"))
                 .expect("valid subscriber"),
             move |_: Delivery<u32>| {
-                let first = handler_completed.load(AtomicOrdering::SeqCst) == 0;
+                let first = handler_completed.load_seq_cst() == 0;
                 if first {
                     handler_entered.enter();
                     handler_gate.wait();
                 }
-                handler_completed.fetch_add(1, AtomicOrdering::SeqCst);
+                handler_completed.seq_cst().fetch_add(1);
             },
         )
         .expect("subscription starts");
@@ -259,49 +258,37 @@ fn test_natural_closed_observation() {
     }
     let before_release = format!(
         "receives={}, outcomes={:?}, handlers={}, settlements=tokenless",
-        receives.load(AtomicOrdering::SeqCst),
+        receives.load_seq_cst(),
         outcomes.lock().expect("receive log lock"),
-        completed.load(AtomicOrdering::SeqCst)
+        completed.load_seq_cst()
     );
     gate.release();
     let deadline = Instant::now() + Duration::from_secs(2);
     while Instant::now() < deadline {
-        if completed.load(AtomicOrdering::SeqCst) >= 2 {
+        if completed.load_seq_cst() >= 2 {
             break;
         }
         std::thread::yield_now();
     }
     let deadline = Instant::now() + Duration::from_secs(2);
     while Instant::now() < deadline {
-        if closes.load(AtomicOrdering::SeqCst) > 0 {
+        if closes.load_seq_cst() > 0 {
             break;
         }
         std::thread::yield_now();
     }
     let snapshot = format!(
         "before_release=[{before_release}], handlers={}, closes={}, bus_metrics={:?}",
-        completed.load(AtomicOrdering::SeqCst),
-        closes.load(AtomicOrdering::SeqCst),
+        completed.load_seq_cst(),
+        closes.load_seq_cst(),
         bus.delivery_metrics()
     );
     assert!(
         closed_observed,
         "natural Closed must be consumed while A1 is gated: {snapshot}"
     );
-    assert_eq!(
-        receives.load(AtomicOrdering::SeqCst),
-        2,
-        "A1 and A2 receive sequence: {snapshot}"
-    );
-    assert_eq!(
-        completed.load(AtomicOrdering::SeqCst),
-        2,
-        "both sync handlers complete: {snapshot}"
-    );
-    assert_eq!(
-        closes.load(AtomicOrdering::SeqCst),
-        1,
-        "sync receiver closes once: {snapshot}"
-    );
+    assert_eq!(receives.load_seq_cst(), 2, "A1 and A2 receive sequence: {snapshot}");
+    assert_eq!(completed.load_seq_cst(), 2, "both sync handlers complete: {snapshot}");
+    assert_eq!(closes.load_seq_cst(), 1, "sync receiver closes once: {snapshot}");
     eprintln!("sync natural Closed observation: {snapshot}");
 }

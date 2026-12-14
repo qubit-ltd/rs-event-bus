@@ -6,6 +6,9 @@ publish = false
 
 [workspace]
 
+[dev-dependencies]
+qubit-atomic = { version = "^0.19", path = "../../../../rs-atomic" }
+
 [dependencies]
 qubit-event-bus = { version = "^0.21", path = "../../../" }
 qubit-retry = "^0.26"

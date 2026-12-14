@@ -8,13 +8,12 @@
 //! Additional public-contract coverage for synchronous scheduling and lifecycle
 //! edges.
 
+use qubit_atomic::atomic::primitive::AtomicBool;
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 use std::sync::mpsc::Receiver;
 use std::sync::mpsc::RecvTimeoutError;
@@ -130,22 +129,22 @@ impl CoverageSpi {
 
     /// Returns how many shutdown calls reached the test provider.
     fn shutdown_calls(&self) -> usize {
-        self.state.shutdown_calls.load(Ordering::Acquire)
+        self.state.shutdown_calls.load()
     }
 
     /// Makes the next publish call return a configured provider error.
     fn fail_next_publish(&self) {
-        self.state.fail_next_publish.store(true, Ordering::Release);
+        self.state.fail_next_publish.store(true);
     }
 
     /// Makes the next subscribe call return a configured provider error.
     fn fail_next_subscribe(&self) {
-        self.state.fail_next_subscribe.store(true, Ordering::Release);
+        self.state.fail_next_subscribe.store(true);
     }
 
     /// Makes the next shutdown call return a configured provider error.
     fn fail_next_shutdown(&self) {
-        self.state.fail_next_shutdown.store(true, Ordering::Release);
+        self.state.fail_next_shutdown.store(true);
     }
 
     /// Installs one callback for the next provider topic-idle query.
@@ -175,7 +174,7 @@ impl EventBusSpi for CoverageSpi {
     /// Routes native payloads to matching receivers or returns an injected
     /// error.
     fn publish(&self, message: OutboundMessage) -> Result<PublishAcknowledgement, SpiError> {
-        if self.state.fail_next_publish.swap(false, Ordering::AcqRel) {
+        if self.state.fail_next_publish.swap(false) {
             return Err(spi_error("publish", "configured_failure"));
         }
         let TransportPayload::Native(payload) = message.payload() else {
@@ -209,7 +208,7 @@ impl EventBusSpi for CoverageSpi {
     /// Registers a bounded receiver, unless the next subscription failure is
     /// armed.
     fn subscribe(&self, request: SpiSubscriptionRequest) -> Result<Box<dyn EventSubscriptionSpi>, SpiError> {
-        if self.state.fail_next_subscribe.swap(false, Ordering::AcqRel) {
+        if self.state.fail_next_subscribe.swap(false) {
             return Err(spi_error("subscribe", "configured_failure"));
         }
         let subscriber_id = request.subscriber_id().as_str().to_owned();
@@ -230,8 +229,8 @@ impl EventBusSpi for CoverageSpi {
 
     /// Counts shutdown calls and optionally fails the next one.
     fn shutdown(&self, _: ShutdownMode) -> Result<ShutdownOutcome, SpiError> {
-        self.state.shutdown_calls.fetch_add(1, Ordering::AcqRel);
-        if self.state.fail_next_shutdown.swap(false, Ordering::AcqRel) {
+        self.state.shutdown_calls.fetch_add(1);
+        if self.state.fail_next_shutdown.swap(false) {
             return Err(spi_error("shutdown", "configured_failure"));
         }
         Ok(ShutdownOutcome::Complete)
@@ -624,7 +623,7 @@ fn test_dropping_diagnostic_handle_stops_future_close_failure_notifications() {
     let observed_by_callback = observed.clone();
     let observer = bus.observe_diagnostics(move |diagnostic| {
         if matches!(diagnostic, Diagnostic::InternalFailure { .. }) {
-            observed_by_callback.fetch_add(1, Ordering::AcqRel);
+            observed_by_callback.fetch_add(1);
         }
     });
     let first = bus
@@ -635,7 +634,7 @@ fn test_dropping_diagnostic_handle_stops_future_close_failure_notifications() {
         .expect("first subscription starts");
     let error = first.cancel().expect_err("configured provider close error is surfaced");
     assert!(matches!(error, LifecycleError::SubscriptionClose(_)));
-    assert_eq!(1, observed.load(Ordering::Acquire));
+    assert_eq!(1, observed.load());
 
     drop(observer);
     let second = bus
@@ -645,7 +644,7 @@ fn test_dropping_diagnostic_handle_stops_future_close_failure_notifications() {
         )
         .expect("second subscription starts");
     assert!(matches!(second.cancel(), Err(LifecycleError::SubscriptionClose(_))));
-    assert_eq!(1, observed.load(Ordering::Acquire));
+    assert_eq!(1, observed.load());
     assert!(matches!(
         bus.shutdown(ShutdownMode::Immediate),
         Err(ShutdownError::SubscriptionClose(_))

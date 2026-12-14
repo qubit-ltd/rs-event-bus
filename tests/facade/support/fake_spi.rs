@@ -7,6 +7,8 @@
 // =============================================================================
 //! Deterministic sync and async transport fakes for SPI contract tests.
 
+use qubit_atomic::atomic::primitive::AtomicBool;
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::any::TypeId;
 use std::collections::HashMap;
 use std::collections::VecDeque;
@@ -19,9 +21,6 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::Condvar;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::task::Context;
 use std::task::Poll;
 use std::task::Waker;
@@ -244,7 +243,7 @@ impl FakeEventBusSpi {
     }
 
     pub(crate) fn capabilities_calls(&self) -> usize {
-        self.capabilities_calls.load(Ordering::Acquire)
+        self.capabilities_calls.load()
     }
 
     pub(crate) fn operation_log(&self) -> Vec<&'static str> {
@@ -326,7 +325,7 @@ fn inbound_from_outbound(
 
 impl EventBusSpi for FakeEventBusSpi {
     fn capabilities(&self) -> EventBusCapabilities {
-        self.capabilities_calls.fetch_add(1, Ordering::AcqRel);
+        self.capabilities_calls.fetch_add(1);
         self.capabilities
     }
 
@@ -525,27 +524,27 @@ impl FakeAsyncEventBusSpi {
     }
 
     pub(crate) fn panic_on_capabilities(&self) {
-        self.capabilities_panics.store(true, Ordering::Release);
+        self.capabilities_panics.store(true);
     }
 
     pub(crate) fn capabilities_calls(&self) -> usize {
-        self.capabilities_calls.load(Ordering::Acquire)
+        self.capabilities_calls.load()
     }
 
     pub(crate) fn panic_on_subscribe_call(&self) {
-        self.subscribe_panics.store(true, Ordering::Release);
+        self.subscribe_panics.store(true);
     }
 
     pub(crate) fn panic_on_shutdown_call(&self) {
-        self.shutdown_panics.store(true, Ordering::Release);
+        self.shutdown_panics.store(true);
     }
 
     pub(crate) fn panic_on_close_call(&self) {
-        self.close_panics.store(true, Ordering::Release);
+        self.close_panics.store(true);
     }
 
     pub(crate) fn panic_on_settle_call(&self) {
-        self.settle_panics.store(true, Ordering::Release);
+        self.settle_panics.store(true);
     }
 
     pub(crate) fn shutdown_transition_count(&self) -> usize {
@@ -597,7 +596,7 @@ impl FakeAsyncEventBusSpi {
     }
 
     pub(crate) fn receiver_drop_recoveries(&self) -> usize {
-        self.receiver_drop_recoveries.load(Ordering::Acquire)
+        self.receiver_drop_recoveries.load()
     }
 
     pub(crate) fn settlement_dispositions(&self) -> Vec<DeliveryDisposition> {
@@ -628,22 +627,22 @@ impl FakeAsyncEventBusSpi {
     }
 
     pub(crate) fn pause_subscribe(&self) {
-        self.subscribe_paused.store(true, Ordering::Release);
+        self.subscribe_paused.store(true);
     }
 
     pub(crate) fn release_subscribe(&self) {
-        self.subscribe_paused.store(false, Ordering::Release);
+        self.subscribe_paused.store(false);
         for waker in take(&mut *self.subscribe_wakers.lock().unwrap()) {
             waker.wake();
         }
     }
 
     pub(crate) fn pause_close(&self) {
-        self.close_paused.store(true, Ordering::Release);
+        self.close_paused.store(true);
     }
 
     pub(crate) fn release_close(&self) {
-        self.close_paused.store(false, Ordering::Release);
+        self.close_paused.store(false);
         for waker in take(&mut *self.close_wakers.lock().unwrap()) {
             waker.wake();
         }
@@ -651,12 +650,12 @@ impl FakeAsyncEventBusSpi {
 
     /// Makes provider shutdown remain pending after recording its state change.
     pub(crate) fn pause_shutdown(&self) {
-        self.shutdown_paused.store(true, Ordering::Release);
+        self.shutdown_paused.store(true);
     }
 
     /// Wakes provider shutdown calls paused by [`Self::pause_shutdown`].
     pub(crate) fn release_shutdown(&self) {
-        self.shutdown_paused.store(false, Ordering::Release);
+        self.shutdown_paused.store(false);
         for waker in take(&mut *self.shutdown_wakers.lock().unwrap()) {
             waker.wake();
         }
@@ -685,11 +684,8 @@ impl FakeAsyncEventBusSpi {
 
 impl AsyncEventBusSpi for FakeAsyncEventBusSpi {
     fn capabilities(&self) -> EventBusCapabilities {
-        self.capabilities_calls.fetch_add(1, Ordering::AcqRel);
-        assert!(
-            !self.capabilities_panics.load(Ordering::Acquire),
-            "capabilities panic requested by test"
-        );
+        self.capabilities_calls.fetch_add(1);
+        assert!(!self.capabilities_panics.load(), "capabilities panic requested by test");
         self.capabilities
     }
 
@@ -725,14 +721,14 @@ impl AsyncEventBusSpi for FakeAsyncEventBusSpi {
         request: SpiSubscriptionRequest,
     ) -> SpiFuture<'a, Result<Box<dyn AsyncEventSubscriptionSpi>, SpiError>> {
         self.calls.lock().unwrap().push("subscribe");
-        if self.subscribe_panics.swap(false, Ordering::AcqRel) {
+        if self.subscribe_panics.swap(false) {
             panic!("fake async subscribe call panic");
         }
         let paused = self.subscribe_paused.clone();
         let wakers = self.subscribe_wakers.clone();
         Box::pin(async move {
             poll_fn(|cx| {
-                if !paused.load(Ordering::Acquire) {
+                if !paused.load() {
                     return Poll::Ready(());
                 }
                 let mut waiters = wakers.lock().unwrap();
@@ -766,7 +762,7 @@ impl AsyncEventBusSpi for FakeAsyncEventBusSpi {
 
     fn shutdown<'a>(&'a self, _: ShutdownMode) -> SpiFuture<'a, Result<ShutdownOutcome, SpiError>> {
         self.calls.lock().unwrap().push("shutdown");
-        if self.shutdown_panics.swap(false, Ordering::AcqRel) {
+        if self.shutdown_panics.swap(false) {
             panic!("fake async shutdown call panic");
         }
         let mut n = self.shutdown_transitions.lock().unwrap();
@@ -778,7 +774,7 @@ impl AsyncEventBusSpi for FakeAsyncEventBusSpi {
         let wakers = self.shutdown_wakers.clone();
         Box::pin(async move {
             poll_fn(|cx| {
-                if !paused.load(Ordering::Acquire) {
+                if !paused.load() {
                     return Poll::Ready(());
                 }
                 let mut waiters = wakers.lock().unwrap();
@@ -808,8 +804,7 @@ struct FakeAsyncEventSubscriptionSpi {
 impl Drop for FakeAsyncEventSubscriptionSpi {
     fn drop(&mut self) {
         let mut state = self.queue.lock().unwrap();
-        self.receiver_drop_recoveries
-            .fetch_add(state.unsettled, Ordering::AcqRel);
+        self.receiver_drop_recoveries.fetch_add(state.unsettled);
         state.unsettled = 0;
     }
 }
@@ -858,7 +853,7 @@ impl AsyncEventSubscriptionSpi for FakeAsyncEventSubscriptionSpi {
         disposition: DeliveryDisposition,
     ) -> SpiFuture<'a, Result<(), SpiError>> {
         self.calls.lock().unwrap().push("settle");
-        if self.settle_panics.swap(false, Ordering::AcqRel) {
+        if self.settle_panics.swap(false) {
             panic!("fake async settle call panic");
         }
         if take(&mut self.queue.lock().unwrap().pause_next_settle) {
@@ -901,7 +896,7 @@ impl AsyncEventSubscriptionSpi for FakeAsyncEventSubscriptionSpi {
 
     fn close<'a>(&'a mut self) -> SpiFuture<'a, Result<(), SpiError>> {
         self.calls.lock().unwrap().push("close");
-        if self.close_panics.swap(false, Ordering::AcqRel) {
+        if self.close_panics.swap(false) {
             panic!("fake async close call panic");
         }
         let queue = self.queue.clone();
@@ -913,7 +908,7 @@ impl AsyncEventSubscriptionSpi for FakeAsyncEventSubscriptionSpi {
                 state.closed = true;
             }
             poll_fn(|context| {
-                if !paused.load(Ordering::Acquire) {
+                if !paused.load() {
                     return Poll::Ready(());
                 }
                 let mut waiters = wakers.lock().unwrap();

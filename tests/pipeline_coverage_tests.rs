@@ -9,12 +9,11 @@
 
 mod support;
 
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::io::Error;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 use std::time::Duration;
 
@@ -68,7 +67,7 @@ fn test_retry_runs_interceptor_and_handler_again() {
         .retry_rule(|_: &AttemptFailure<DeliveryAttemptError>, _: &RetryContext| RetryDecision::Retry)
         .error_handler(|_, _| FailureDirective::Retry)
         .interceptor(move |delivery, next| {
-            interceptor_attempts.fetch_add(1, Ordering::AcqRel);
+            interceptor_attempts.fetch_add(1);
             next(delivery)
         })
         .build();
@@ -78,7 +77,7 @@ fn test_retry_runs_interceptor_and_handler_again() {
     let handler_attempts = attempts.clone();
     let subscription = bus
         .subscribe(request, move |_: Delivery<u32>| {
-            if handler_attempts.fetch_add(1, Ordering::AcqRel) == 0 {
+            if handler_attempts.fetch_add(1) == 0 {
                 Err(handler_error("retry once"))
             } else {
                 completed_tx.send(()).unwrap();
@@ -92,8 +91,8 @@ fn test_retry_runs_interceptor_and_handler_again() {
         .unwrap();
     completed_rx.recv_timeout(Duration::from_secs(2)).unwrap();
 
-    assert_eq!(attempts.load(Ordering::Acquire), 2);
-    assert_eq!(intercepted.load(Ordering::Acquire), 2);
+    assert_eq!(attempts.load(), 2);
+    assert_eq!(intercepted.load(), 2);
     subscription.cancel().unwrap();
     let report = bus.shutdown(ShutdownMode::Immediate).unwrap();
     assert_eq!(report.outcome, ShutdownOutcome::Complete);
@@ -185,7 +184,7 @@ fn test_interceptor_error_retries_and_scheduler_backpressure_preserves_pending_d
         .retry_rule(|_: &AttemptFailure<DeliveryAttemptError>, _: &RetryContext| RetryDecision::Retry)
         .error_handler(|_, _| FailureDirective::Retry)
         .interceptor(move |delivery, next| {
-            if interceptor_count.fetch_add(1, Ordering::AcqRel) == 0 {
+            if interceptor_count.fetch_add(1) == 0 {
                 Err(handler_error("interceptor transient failure"))
             } else {
                 next(delivery)
@@ -204,7 +203,7 @@ fn test_interceptor_error_retries_and_scheduler_backpressure_preserves_pending_d
                 .expect("valid subscriber ID")
                 .with_options(options),
             move |_: Delivery<u32>| {
-                if handler_count.fetch_add(1, Ordering::AcqRel) == 0 {
+                if handler_count.fetch_add(1) == 0 {
                     started_tx.send(()).unwrap();
                     release_rx.lock().unwrap().recv().unwrap();
                 }
@@ -236,8 +235,8 @@ fn test_interceptor_error_retries_and_scheduler_backpressure_preserves_pending_d
         completed_rx.recv_timeout(Duration::from_secs(2)).unwrap();
     }
 
-    assert_eq!(interceptor_calls.load(Ordering::Acquire), 4);
-    assert_eq!(handler_calls.load(Ordering::Acquire), 3);
+    assert_eq!(interceptor_calls.load(), 4);
+    assert_eq!(handler_calls.load(), 3);
 
     subscription.cancel().unwrap();
     let report = bus.shutdown(ShutdownMode::Immediate).unwrap();

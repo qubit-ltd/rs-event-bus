@@ -7,10 +7,9 @@
 // =============================================================================
 //! Real handlers remain blocked until the application releases their gates.
 
+use qubit_atomic::atomic::primitive::AtomicBool;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
@@ -177,9 +176,9 @@ struct CloseGate {
 
 impl CloseGate {
     async fn wait(&self) {
-        while !self.released.load(Ordering::Acquire) {
+        while !self.released.load() {
             let notified = self.notify.notified();
-            if self.released.load(Ordering::Acquire) {
+            if self.released.load() {
                 break;
             }
             notified.await;
@@ -187,7 +186,7 @@ impl CloseGate {
     }
 
     fn release(&self) {
-        self.released.store(true, Ordering::Release);
+        self.released.store(true);
         self.notify.notify_waiters();
     }
 }

@@ -7,11 +7,10 @@
 // =============================================================================
 //! Provider-shaped adapters used to exercise transport and settlement variants.
 
+use qubit_atomic::atomic::primitive::AtomicBool;
 use std::io::Error;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 use std::sync::mpsc::Receiver;
 use std::sync::mpsc::RecvTimeoutError;
@@ -78,7 +77,7 @@ impl ChannelShapedEventBusSpi {
     /// Sets each endpoint's gap flag so its next receive reports lag.
     pub(crate) fn inject_gap(&self) {
         for endpoint in self.endpoints.lock().unwrap().iter() {
-            endpoint.gap.store(true, Ordering::Release);
+            endpoint.gap.store(true);
         }
     }
 }
@@ -100,7 +99,7 @@ impl EventBusSpi for ChannelShapedEventBusSpi {
     }
 
     fn publish(&self, message: OutboundMessage) -> Result<PublishAcknowledgement, SpiError> {
-        if self.closed.load(Ordering::Acquire) {
+        if self.closed.load() {
             return Err(provider_error("publish", "provider_closed"));
         }
         let TransportPayload::Native(payload) = message.payload() else {
@@ -135,7 +134,7 @@ impl EventBusSpi for ChannelShapedEventBusSpi {
     }
 
     fn subscribe(&self, request: SpiSubscriptionRequest) -> Result<Box<dyn EventSubscriptionSpi>, SpiError> {
-        if self.closed.load(Ordering::Acquire) {
+        if self.closed.load() {
             return Err(provider_error("subscribe", "provider_closed"));
         }
         let (sender, receiver) = mpsc::sync_channel(16);
@@ -154,7 +153,7 @@ impl EventBusSpi for ChannelShapedEventBusSpi {
     }
 
     fn shutdown(&self, _: ShutdownMode) -> Result<ShutdownOutcome, SpiError> {
-        self.closed.store(true, Ordering::Release);
+        self.closed.store(true);
         Ok(ShutdownOutcome::Complete)
     }
 }
@@ -169,10 +168,10 @@ struct ChannelSubscription {
 
 impl EventSubscriptionSpi for ChannelSubscription {
     fn receive(&mut self, timeout: Duration) -> Result<ReceiveOutcome, SpiError> {
-        if self.closed || self.bus_closed.load(Ordering::Acquire) {
+        if self.closed || self.bus_closed.load() {
             return Ok(ReceiveOutcome::Closed);
         }
-        if self.gap.swap(false, Ordering::AcqRel) {
+        if self.gap.swap(false) {
             return Ok(ReceiveOutcome::Gap(DeliveryGap::new("channel lag", Some(1))));
         }
         if timeout.is_zero() {
