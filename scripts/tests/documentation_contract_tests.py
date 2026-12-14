@@ -5,6 +5,8 @@ from contextlib import redirect_stderr
 from io import StringIO
 from pathlib import Path
 import re
+import subprocess
+import sys
 import tempfile
 import unittest
 from urllib.parse import quote
@@ -69,6 +71,16 @@ class DocumentationContractTests(unittest.TestCase):
     def test_unlisted_local_tool_link_is_rejected(self):
         (self.root / "README.md").write_text("[missing](scripts/missing.py)\n", encoding="utf-8")
         self.assertFalse(checker.check(self.root, self.listing))
+
+    def test_contract_entry_rejects_bad_link_and_passes_after_restoration(self):
+        command = [sys.executable, str(SCRIPT), "--root", str(self.root),
+                   "--package-list", str(self.listing)]
+        readme = self.root / "README.md"
+        valid = readme.read_text(encoding="utf-8")
+        readme.write_text(valid + "[broken](scripts/missing.py)\n", encoding="utf-8")
+        self.assertNotEqual(subprocess.run(command, capture_output=True, text=True).returncode, 0)
+        readme.write_text(valid, encoding="utf-8")
+        self.assertEqual(subprocess.run(command, capture_output=True, text=True).returncode, 0)
 
     def test_links_inside_fenced_code_are_ignored(self):
         (self.root / "README.md").write_text("[Migration](doc/migration.md)\n```md\n[missing](scripts/missing.py)\n```\n", encoding="utf-8")
