@@ -1381,11 +1381,10 @@ The synchronous and asynchronous Redis examples live in the separate [provider r
 
 `Strict` reports missing provider fixtures as failures; it cannot stop a SPI method or a future poll that never returns. Use `run_sync_with_profile_and_observer` or `run_async_with_profile_and_observer` to write a flushed progress line immediately before each instrumented operation. A `ConformanceProgress` gives the stable `case_id`, optional `context`, and current `stage`. The first factory event has no context. The observer runs synchronously, so keep it short; a blocked observer is also bounded only by the outer process.
 
-Build the test executable before starting its timeout. Capture Cargo's JSON messages and use the target-aware selector so an older same-name binary elsewhere in `target/debug/deps` cannot be chosen. The following runs the watchdog's own exact test; replace `test_name` with the exact conformance test when checking a provider:
+Build the test executable before starting its timeout. Capture Cargo's JSON messages and use the target-aware selector so a stale binary with the same target name cannot be chosen. This example runs only the watchdog binary's own exact test. To check a provider-specific target, change the Cargo `--test` target, the `cargo_test_executable.py` target argument, and `test_name` to match that provider test binary and the exact test it contains.
 
 ```bash
 set -euo pipefail
-export CARGO_TARGET_DIR="/data_nvme/cargo/target/paseo/27dbce3e-a921-4a3a-8a23-7f6aeedc4a9c/rs-event-bus-59531b726b3a4b2b26ebcaf1"
 cargo_json=$(mktemp)
 test_binary_file=$(mktemp)
 test_list=$(mktemp)
@@ -1402,6 +1401,8 @@ python3 scripts/run_conformance_watchdog.py --timeout-seconds 30 --label core-fi
 ```
 
 The command after `--` is launched as a child with stdout and stderr inherited. On timeout the watchdog prints its label, returns 124, and kills the POSIX process group; on other platforms it kills and reaps the direct child only. A timed-out process does not return a complete report or clean remote provider state. Give fixtures unique resource names and arrange their own remote cleanup. Progress logs describe the last operation that started, not an operation that completed.
+
+This sequence leaves `CARGO_TARGET_DIR` untouched. Cargo uses the value already configured in the environment, or its default target directory when none is configured.
 
 ### Write a transport yourself
 

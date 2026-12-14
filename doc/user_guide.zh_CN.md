@@ -1381,11 +1381,10 @@ Redis 的 `StartPosition` 仅初始化新建持久消费组；已有组的 curso
 
 `Strict` 会把缺少 provider fixture 报告为失败，但无法停止永不返回的 SPI 方法或 future poll。使用 `run_sync_with_profile_and_observer` 或 `run_async_with_profile_and_observer`，在每个已埋点操作开始前写出并 flush 进度。`ConformanceProgress` 提供稳定的 `case_id`、可选 `context` 和当前 `stage`；首次 factory 事件没有上下文。observer 在 runner 调用线程同步执行，应尽快返回；如果它自身阻塞，也只能由外层进程终止。
 
-先构建测试可执行文件，再从完整 checkout 用按 Cargo target 选择的工具确定唯一二进制。这样即使 `target/debug/deps` 中有旧的同名文件，也不会误选。下面先运行 watchdog 自身的一项精确测试；检查 provider 时，将 `test_name` 替换为目标测试的完整名称：
+先构建测试可执行文件，再从完整 checkout 用按 Cargo target 选择的工具确定唯一二进制，避免误选同名旧产物。下面的示例只运行 watchdog 测试二进制自身的一项精确测试。若要检查 provider 专属测试，必须同时把 Cargo 命令中的 `--test` 目标、`cargo_test_executable.py` 的目标参数，以及 `test_name` 改成该 provider 测试二进制和其中实际存在的精确测试名。
 
 ```bash
 set -euo pipefail
-export CARGO_TARGET_DIR="/data_nvme/cargo/target/paseo/27dbce3e-a921-4a3a-8a23-7f6aeedc4a9c/rs-event-bus-59531b726b3a4b2b26ebcaf1"
 cargo_json=$(mktemp)
 test_binary_file=$(mktemp)
 test_list=$(mktemp)
@@ -1402,6 +1401,8 @@ python3 scripts/run_conformance_watchdog.py --timeout-seconds 30 --label core-fi
 ```
 
 `--` 后的命令作为子进程运行，其 stdout/stderr 直接继承。超时后 watchdog 输出 label、返回 124，并在 POSIX 下终止整个进程组；其他平台只 kill 并回收直接子进程。超时进程不会返回完整报告，也不会清理远端 provider 状态。fixture 应使用唯一资源名，并自行安排远端清理。进度日志说明最后开始执行的操作，不代表该操作已完成。
+
+这组命令不会设置 `CARGO_TARGET_DIR`：Cargo 会沿用当前环境中已配置的值；若环境里没有配置，则使用 Cargo 默认的 target 目录。
 
 ### 自己开发一种传递实现
 
