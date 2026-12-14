@@ -11,6 +11,7 @@ use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 use std::collections::HashMap;
 use std::collections::VecDeque;
+use std::sync::Arc;
 use std::time::Duration;
 use std::time::Instant;
 
@@ -26,6 +27,8 @@ use super::queue_time::QueueTime;
 /// # Type Parameters
 /// - `D`: deadline representation used by the provider queue.
 pub(in crate::local) struct LocalQueueState<D = Instant> {
+    /// Unique identity shared with settlement tokens issued by this receiver.
+    pub(in crate::local) receiver_identity: Arc<()>,
     /// FIFO lanes keyed by ordering key, including the unkeyed lane.
     pub(in crate::local) lanes: HashMap<QueueKey, QueueLane<D>>,
     /// Number of pending events across all lanes.
@@ -52,6 +55,7 @@ impl<D> Default for LocalQueueState<D> {
     /// Creates an empty queue state with no pending or in-flight work.
     fn default() -> Self {
         Self {
+            receiver_identity: Arc::new(()),
             lanes: HashMap::new(),
             pending_count: 0,
             ready_lanes: VecDeque::new(),

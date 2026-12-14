@@ -87,6 +87,7 @@ impl EventSubscriptionSpi for LocalEventSubscription {
                 let token = format!("{}:{sequence}", event.event_id()).into_boxed_str();
                 let settlement = Arc::new(Mutex::new(LocalSettlementState {
                     token_id: token.clone(),
+                    receiver_identity: Arc::clone(&state.receiver_identity),
                     disposition: None,
                 }));
                 event.record_delivery_attempt();
@@ -153,6 +154,9 @@ impl EventSubscriptionSpi for LocalEventSubscription {
             .clone();
         let mut state = self.queue.lock();
         let mut token_state = settlement.lock().unwrap_or_else(PoisonError::into_inner);
+        if !Arc::ptr_eq(&state.receiver_identity, &token_state.receiver_identity) {
+            return Err(invalid_token_error(Some(self.queue.topic.as_str()), "foreign_receiver"));
+        }
         if let Some(previous) = token_state.disposition {
             return if previous == disposition {
                 Ok(())

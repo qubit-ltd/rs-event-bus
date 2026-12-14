@@ -85,6 +85,7 @@ mod tests {
         let subscription_id = Id::new(7);
         let settlement = Arc::new(Mutex::new(LocalSettlementState {
             token_id: event.event_id().into(),
+            receiver_identity: Arc::new(()),
             disposition: None,
         }));
 

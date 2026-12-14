@@ -182,9 +182,9 @@ dependencies = [
 
 [[package]]
 name = "qubit-budget"
-version = "0.10.4"
+version = "0.10.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "560adfab9ea973d61949de25be0b547f9e518ac7f9ceafd2146c67cdb634dc4f"
+checksum = "219068feb6a5d20d85a3d286d98b2b65ef9eb2cc892e105fbf3ae53b126a1861"
 dependencies = [
  "qubit-clock",
  "thiserror",
@@ -192,9 +192,9 @@ dependencies = [
 
 [[package]]
 name = "qubit-clock"
-version = "0.13.7"
+version = "0.13.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0e0136a48bd424268e68d5cd2c77e68451a27119b6bca8f322dacf57e5160a7c"
+checksum = "eb3abdbbcae824018f603596acee48a0fe9473edde49b1c333863184b9d63c59"
 dependencies = [
  "qubit-collections",
  "thiserror",
@@ -202,9 +202,9 @@ dependencies = [
 
 [[package]]
 name = "qubit-collections"
-version = "0.2.7"
+version = "0.2.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c527754f2a853857f9bbb28c045b9e7bd025d9848ff8496b7cb675e9a3533e40"
+checksum = "9232700319ca90bc6dbbc9de15f7b5b5456abffb0a2f53b7f38f04fbcbcfccc8"
 dependencies = [
  "hashbrown",
 ]
@@ -223,9 +223,9 @@ dependencies = [
 
 [[package]]
 name = "qubit-id"
-version = "0.7.9"
+version = "0.7.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d3ce720b0282911900796aa918cd2f7dd41689363616ab600a2adf4bf4c0555d"
+checksum = "f1cd0a9247b7010ecdf61e2fdda7ef33c941e09247f7dcaaba7826081fb92582"
 dependencies = [
  "getrandom",
  "parking_lot",
@@ -236,9 +236,9 @@ dependencies = [
 
 [[package]]
 name = "qubit-retry"
-version = "0.26.6"
+version = "0.26.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3b0644c05ebb2ff1922e22955976cfcc8c7ddf51f402f1aaf8ea4fe4a5c7d433"
+checksum = "733bf13a7ec8c508a7ccedf4a78bd2203e23ff445d9c793efe42c5ac10a8a7ba"
 dependencies = [
  "fastrand",
  "qubit-budget",
@@ -248,9 +248,9 @@ dependencies = [
 
 [[package]]
 name = "qubit-spi"
-version = "0.14.4"
+version = "0.14.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a4497d0e2e32197c568f175e2605e68c3bc85ba0e584e375d1f6167ffad38613"
+checksum = "4a7bf44dde878ae8b38f0a6bcd2dfdc35358e98bd7e720668b56a79b430ae714"
 dependencies = [
  "inventory",
  "parking_lot",

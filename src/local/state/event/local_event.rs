@@ -216,6 +216,7 @@ mod tests {
     fn settlement() -> super::super::local_settlement_state::LocalSettlementHandle {
         Arc::new(Mutex::new(LocalSettlementState {
             token_id: "counter-event:1".into(),
+            receiver_identity: Arc::new(()),
             disposition: Option::<DeliveryDisposition>::None,
         }))
     }

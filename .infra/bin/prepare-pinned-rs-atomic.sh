@@ -3,7 +3,7 @@ set -euo pipefail
 
 project_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)
 dependency_path="$project_root/../rs-atomic"
-dependency_revision=2ccc89b21d4cf90ba666c985500630826f99e85d
+dependency_revision=b67c6dbff44b871063cfb9d439cabca1093d3bd0
 dependency_repository=${RS_ATOMIC_REPOSITORY:-https://github.com/qubit-ltd/rs-atomic.git}
 
 verify_checkout() {

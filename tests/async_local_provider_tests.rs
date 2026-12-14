@@ -196,6 +196,143 @@ fn test_async_local_delivers_and_settles_without_a_runtime_dependency() {
 }
 
 #[test]
+fn test_async_local_settlement_rejects_token_from_distinct_receiver_with_same_id() {
+    let config = LocalEventBusConfig::new().queue_capacity(1);
+    let first_spi = Arc::new(AsyncLocalEventBusSpi::new(&config).unwrap());
+    let second_spi = Arc::new(AsyncLocalEventBusSpi::new(&config).unwrap());
+    let mut first = block_on(first_spi.subscribe(spi_request(81, "first", "identity"))).unwrap();
+    let mut second = block_on(second_spi.subscribe(spi_request(81, "second", "identity"))).unwrap();
+    let send = |spi: &AsyncLocalEventBusSpi, value: u32| {
+        let _ = block_on(spi.publish(OutboundMessage::new(
+            TopicAddress::new("identity").unwrap(),
+            EventId::new(format!("event-{value}")).unwrap(),
+            SystemTime::UNIX_EPOCH,
+            Headers::new(),
+            None,
+            None,
+            TransportPayload::Native(Arc::new(value.to_string())),
+        )))
+        .unwrap();
+    };
+    send(&first_spi, 1_u32);
+    send(&second_spi, 2_u32);
+    let ReceiveOutcome::Message(mut first_message) = block_on(first.receive(Duration::ZERO)).unwrap() else {
+        panic!("first event")
+    };
+    let ReceiveOutcome::Message(mut second_message) = block_on(second.receive(Duration::ZERO)).unwrap() else {
+        panic!("second event")
+    };
+    let old_token = first_message.take_settlement().unwrap();
+    let own_token = second_message.take_settlement().unwrap();
+    block_on(first.settle(&old_token, DeliveryDisposition::Accept)).unwrap();
+    block_on(first.settle(&old_token, DeliveryDisposition::Accept)).unwrap();
+    assert_eq!(
+        "invalid_settlement_token",
+        block_on(second.settle(&old_token, DeliveryDisposition::Accept))
+            .unwrap_err()
+            .kind()
+    );
+    assert_eq!(
+        "invalid_settlement_token",
+        block_on(second.settle(&old_token, DeliveryDisposition::Reject))
+            .unwrap_err()
+            .kind()
+    );
+    let PublishAcknowledgement::DestinationAdmissions(admissions) = block_on(second_spi.publish(OutboundMessage::new(
+        TopicAddress::new("identity").unwrap(),
+        EventId::new("event-3").unwrap(),
+        SystemTime::UNIX_EPOCH,
+        Headers::new(),
+        None,
+        None,
+        TransportPayload::Native(Arc::new("3".to_owned())),
+    )))
+    .unwrap() else {
+        panic!("local provider reports admission")
+    };
+    assert!(
+        matches!(admissions[0].status(), AdmissionStatus::Rejected(_)),
+        "foreign settlement must not release capacity"
+    );
+    block_on(second.settle(&own_token, DeliveryDisposition::Accept)).unwrap();
+    block_on(second.settle(&own_token, DeliveryDisposition::Accept)).unwrap();
+    assert_eq!(
+        "invalid_settlement_token",
+        block_on(second.settle(&own_token, DeliveryDisposition::Reject))
+            .unwrap_err()
+            .kind()
+    );
+    block_on(first.close()).unwrap();
+    block_on(second.close()).unwrap();
+}
+
+#[test]
+fn test_async_local_settlement_rejects_token_after_same_id_receiver_recreated() {
+    let spi = Arc::new(AsyncLocalEventBusSpi::new(&LocalEventBusConfig::new().queue_capacity(1)).unwrap());
+    let mut old = block_on(spi.subscribe(spi_request(82, "old", "recreated-identity"))).unwrap();
+    let send = |value: u32| {
+        let _ = block_on(spi.publish(OutboundMessage::new(
+            TopicAddress::new("recreated-identity").unwrap(),
+            EventId::new(format!("event-{value}")).unwrap(),
+            SystemTime::UNIX_EPOCH,
+            Headers::new(),
+            None,
+            None,
+            TransportPayload::Native(Arc::new(value.to_string())),
+        )))
+        .unwrap();
+    };
+    send(1_u32);
+    let ReceiveOutcome::Message(mut message) = block_on(old.receive(Duration::ZERO)).unwrap() else {
+        panic!("event")
+    };
+    let old_token = message.take_settlement().unwrap();
+    block_on(old.settle(&old_token, DeliveryDisposition::Accept)).unwrap();
+    block_on(old.settle(&old_token, DeliveryDisposition::Accept)).unwrap();
+    block_on(old.close()).unwrap();
+    let mut new = block_on(spi.subscribe(spi_request(82, "new", "recreated-identity"))).unwrap();
+    send(2_u32);
+    let ReceiveOutcome::Message(mut message) = block_on(new.receive(Duration::ZERO)).unwrap() else {
+        panic!("new event")
+    };
+    let own_token = message.take_settlement().unwrap();
+    assert_eq!(
+        "invalid_settlement_token",
+        block_on(new.settle(&old_token, DeliveryDisposition::Accept))
+            .unwrap_err()
+            .kind()
+    );
+    assert_eq!(
+        "invalid_settlement_token",
+        block_on(new.settle(&old_token, DeliveryDisposition::Reject))
+            .unwrap_err()
+            .kind()
+    );
+    let PublishAcknowledgement::DestinationAdmissions(admissions) = block_on(spi.publish(OutboundMessage::new(
+        TopicAddress::new("recreated-identity").unwrap(),
+        EventId::new("event-3").unwrap(),
+        SystemTime::UNIX_EPOCH,
+        Headers::new(),
+        None,
+        None,
+        TransportPayload::Native(Arc::new("3".to_owned())),
+    )))
+    .unwrap() else {
+        panic!("local provider reports admission")
+    };
+    assert!(matches!(admissions[0].status(), AdmissionStatus::Rejected(_)));
+    block_on(new.settle(&own_token, DeliveryDisposition::Accept)).unwrap();
+    block_on(new.settle(&own_token, DeliveryDisposition::Accept)).unwrap();
+    assert_eq!(
+        "invalid_settlement_token",
+        block_on(new.settle(&own_token, DeliveryDisposition::Reject))
+            .unwrap_err()
+            .kind()
+    );
+    block_on(new.close()).unwrap();
+}
+
+#[test]
 fn test_async_local_reports_capacity_rejection_per_destination() {
     let bus = block_on(AsyncEventBus::local(LocalEventBusConfig::new().queue_capacity(1)))
         .expect("local event bus must be created from valid configuration");
