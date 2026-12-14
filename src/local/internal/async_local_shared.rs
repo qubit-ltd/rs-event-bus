@@ -7,10 +7,10 @@
 // =============================================================================
 //! Shared capacity, registry, notification, and timer state for the async bus.
 
+use qubit_atomic::atomic::primitive::AtomicBool;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicBool;
 
 use qubit_clock::Timer;
 

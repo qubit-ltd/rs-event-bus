@@ -13,9 +13,9 @@ use std::panic::catch_unwind;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::PoisonError;
-use std::sync::atomic::AtomicU64;
-use std::sync::atomic::Ordering;
 use std::task::Waker;
+
+use qubit_atomic::atomic::primitive::AtomicU64;
 
 use super::internal::AsyncWaiter;
 use crate::internal::panic_payload::dispose_panic_payload;
@@ -38,7 +38,7 @@ impl AsyncSignal {
     /// # Returns
     /// A guard that unregisters this waiter when dropped.
     pub(super) fn register(&self, waker: &Waker) -> AsyncWaiter {
-        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        let id = self.next_id.relaxed().fetch_inc();
         let owned_waker = waker.clone();
         let replaced = {
             let mut waiters = self.waiters.lock().unwrap_or_else(PoisonError::into_inner);
@@ -97,9 +97,6 @@ mod tests {
     use std::sync::Barrier;
     use std::sync::TryLockError;
     use std::sync::Weak;
-    use std::sync::atomic::AtomicBool;
-    use std::sync::atomic::AtomicUsize;
-    use std::sync::atomic::Ordering;
     use std::task::RawWaker;
     use std::task::RawWakerVTable;
     use std::task::Wake;
@@ -107,6 +104,8 @@ mod tests {
     use std::thread;
 
     use super::AsyncSignal;
+    use qubit_atomic::atomic::primitive::AtomicBool;
+    use qubit_atomic::atomic::primitive::AtomicUsize;
 
     struct CountedRawWaker {
         clones: AtomicUsize,
@@ -116,7 +115,7 @@ mod tests {
     unsafe fn clone_counted(pointer: *const ()) -> RawWaker {
         // SAFETY: Every pointer is owned by an Arc and retained by the vtable.
         let state = unsafe { &*pointer.cast::<CountedRawWaker>() };
-        state.clones.fetch_add(1, Ordering::Relaxed);
+        state.clones.relaxed().fetch_add(1);
         // SAFETY: The returned RawWaker receives exactly one strong reference.
         unsafe { Arc::<CountedRawWaker>::increment_strong_count(pointer.cast()) };
         RawWaker::new(pointer, &COUNTED_VTABLE)
@@ -125,13 +124,13 @@ mod tests {
     unsafe fn wake_counted(pointer: *const ()) {
         // SAFETY: wake consumes the owned reference represented by this waker.
         let state = unsafe { Arc::<CountedRawWaker>::from_raw(pointer.cast()) };
-        state.wakes.fetch_add(1, Ordering::Relaxed);
+        state.wakes.relaxed().fetch_add(1);
     }
 
     unsafe fn wake_counted_by_ref(pointer: *const ()) {
         // SAFETY: wake_by_ref borrows an Arc reference retained by the waker.
         let state = unsafe { &*pointer.cast::<CountedRawWaker>() };
-        state.wakes.fetch_add(1, Ordering::Relaxed);
+        state.wakes.relaxed().fetch_add(1);
     }
 
     unsafe fn drop_counted(pointer: *const ()) {
@@ -165,7 +164,7 @@ mod tests {
     unsafe fn clone_with_barrier(pointer: *const ()) -> RawWaker {
         // SAFETY: The raw waker owns an Arc reference managed by this vtable.
         let state = unsafe { &*pointer.cast::<CloneBarrierWaker>() };
-        if state.enabled.load(Ordering::SeqCst) {
+        if state.enabled.load_seq_cst() {
             state.entered.wait();
             state.continue_clone.wait();
         }
@@ -177,7 +176,7 @@ mod tests {
     unsafe fn wake_with_barrier(pointer: *const ()) {
         // SAFETY: wake consumes the Arc reference owned by the RawWaker.
         let state = unsafe { Arc::<CloneBarrierWaker>::from_raw(pointer.cast()) };
-        state.wakes.fetch_add(1, Ordering::SeqCst);
+        state.wakes.seq_cst().fetch_add(1);
     }
 
     unsafe fn drop_with_barrier(pointer: *const ()) {
@@ -188,7 +187,7 @@ mod tests {
     unsafe fn wake_by_ref_with_barrier(pointer: *const ()) {
         // SAFETY: wake_by_ref only borrows the live Arc reference.
         let state = unsafe { &*pointer.cast::<CloneBarrierWaker>() };
-        state.wakes.fetch_add(1, Ordering::SeqCst);
+        state.wakes.seq_cst().fetch_add(1);
     }
 
     static CLONE_BARRIER_VTABLE: RawWakerVTable = RawWakerVTable::new(
@@ -260,10 +259,10 @@ mod tests {
     struct CountWake(AtomicUsize);
     impl Wake for CountWake {
         fn wake(self: Arc<Self>) {
-            self.0.fetch_add(1, Ordering::Relaxed);
+            self.0.relaxed().fetch_add(1);
         }
         fn wake_by_ref(self: &Arc<Self>) {
-            self.0.fetch_add(1, Ordering::Relaxed);
+            self.0.relaxed().fetch_add(1);
         }
     }
 
@@ -303,10 +302,10 @@ mod tests {
             signal.notify_all();
         }));
         assert!(result.is_ok());
-        assert_eq!(32, counter.0.load(Ordering::Relaxed));
+        assert_eq!(32, counter.0.load_relaxed());
         assert_eq!(0, signal.waiter_count());
         signal.notify_all();
-        assert_eq!(32, counter.0.load(Ordering::Relaxed));
+        assert_eq!(32, counter.0.load_relaxed());
         drop(guards);
     }
 
@@ -328,7 +327,7 @@ mod tests {
         let registration = signal.register(&waker);
         assert_eq!(1, signal.waiter_count());
         signal.notify_all();
-        assert_eq!(1, counter.0.load(Ordering::Relaxed));
+        assert_eq!(1, counter.0.load_relaxed());
         drop(registration);
         assert_eq!(0, signal.waiter_count());
     }
@@ -339,9 +338,9 @@ mod tests {
         let (waker, counts) = counted_waker();
         let mut waiter = None;
         signal.register_or_update(&mut waiter, &waker);
-        assert_eq!(1, counts.clones.load(Ordering::Relaxed));
+        assert_eq!(1, counts.clones.load_relaxed());
         signal.register_or_update(&mut waiter, &waker);
-        assert_eq!(1, counts.clones.load(Ordering::Relaxed));
+        assert_eq!(1, counts.clones.load_relaxed());
         assert_eq!(1, signal.waiter_count());
         drop(waiter);
         assert_eq!(0, signal.waiter_count());
@@ -357,14 +356,14 @@ mod tests {
         signal.register_or_update(&mut waiter, &second);
         assert_eq!(1, signal.waiter_count());
         signal.notify_all();
-        assert_eq!(0, first_counts.wakes.load(Ordering::Relaxed));
-        assert_eq!(1, second_counts.wakes.load(Ordering::Relaxed));
+        assert_eq!(0, first_counts.wakes.load_relaxed());
+        assert_eq!(1, second_counts.wakes.load_relaxed());
         assert_eq!(0, signal.waiter_count());
 
         signal.register_or_update(&mut waiter, &second);
         assert_eq!(1, signal.waiter_count());
         signal.notify_all();
-        assert_eq!(2, second_counts.wakes.load(Ordering::Relaxed));
+        assert_eq!(2, second_counts.wakes.load_relaxed());
         drop(waiter);
         assert_eq!(0, signal.waiter_count());
     }
@@ -381,8 +380,8 @@ mod tests {
         signal.register_or_update(&mut first_waiter, &second);
         assert_eq!(2, signal.waiter_count());
         signal.notify_all();
-        assert_eq!(0, first_counts.wakes.load(Ordering::Relaxed));
-        assert_eq!(2, second_counts.wakes.load(Ordering::Relaxed));
+        assert_eq!(0, first_counts.wakes.load_relaxed());
+        assert_eq!(2, second_counts.wakes.load_relaxed());
         drop((first_waiter, second_waiter));
         assert_eq!(0, signal.waiter_count());
     }
@@ -411,7 +410,7 @@ mod tests {
         let (replacement, replacement_state) = clone_barrier_waker();
         let mut waiter = None;
         signal.register_or_update(&mut waiter, &original);
-        replacement_state.enabled.store(true, Ordering::SeqCst);
+        replacement_state.enabled.store_seq_cst(true);
         let signal_for_update = Arc::clone(&signal);
         let (sender, receiver) = std::sync::mpsc::channel();
         let updater = thread::spawn(move || {
@@ -426,7 +425,7 @@ mod tests {
         updater.join().expect("update thread");
         assert_eq!(1, signal.waiter_count());
         signal.notify_all();
-        assert_eq!(1, replacement_state.wakes.load(Ordering::SeqCst));
+        assert_eq!(1, replacement_state.wakes.load_seq_cst());
         drop(waiter);
         assert_eq!(0, signal.waiter_count());
     }
@@ -447,11 +446,11 @@ mod tests {
 
         drop(signal.register(&waker));
         signal.notify_all();
-        assert_eq!(0, counter.0.load(Ordering::Relaxed));
+        assert_eq!(0, counter.0.load_relaxed());
 
         let _registration = signal.register(&waker);
         signal.notify_all();
-        assert_eq!(1, counter.0.load(Ordering::Relaxed));
+        assert_eq!(1, counter.0.load_relaxed());
     }
 
     #[test]
@@ -461,7 +460,7 @@ mod tests {
         let waker = Waker::from(counter.clone());
         let _registration = signal.register(&waker);
         waker.wake_by_ref();
-        assert_eq!(1, counter.0.load(Ordering::Relaxed));
+        assert_eq!(1, counter.0.load_relaxed());
     }
 
     #[test]
@@ -499,7 +498,7 @@ mod tests {
         // SAFETY: drop consumes the Arc reference owned by this raw waker.
         let probe = unsafe { Arc::<DropPanicProbe>::from_raw(data.cast()) };
         assert!(
-            !probe.panic_on_drop.load(Ordering::Relaxed),
+            !probe.panic_on_drop.load_relaxed(),
             "intentional local waker drop panic"
         );
     }
@@ -522,11 +521,11 @@ mod tests {
         let waker = unsafe { Waker::from_raw(RawWaker::new(data, &DROP_PANIC_PROBE_VTABLE)) };
         let waiter = signal.register(&waker);
 
-        probe.panic_on_drop.store(true, Ordering::Relaxed);
+        probe.panic_on_drop.store_relaxed(true);
         drop(waiter);
         assert_eq!(0, signal.waiter_count(), "canceled waiter is removed");
 
-        probe.panic_on_drop.store(false, Ordering::Relaxed);
+        probe.panic_on_drop.store_relaxed(false);
         drop(waker);
     }
 }
