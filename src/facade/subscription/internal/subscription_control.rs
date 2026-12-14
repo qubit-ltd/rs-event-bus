@@ -7,12 +7,11 @@
 // =============================================================================
 //! Shared cancellation, worker, and close-error state for one subscription.
 
+use qubit_atomic::atomic::primitive::AtomicBool;
 use std::sync::Arc;
 use std::sync::Condvar;
 use std::sync::Mutex;
 use std::sync::PoisonError;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::Ordering;
 use std::thread::JoinHandle;
 #[cfg(test)]
 use std::time::Duration;
@@ -147,7 +146,7 @@ impl SubscriptionControl {
     #[must_use = "observe whether cancellation was requested"]
     #[inline]
     pub(in crate::facade) fn is_cancelled(&self) -> bool {
-        self.cancelled.load(Ordering::Acquire)
+        self.cancelled.load()
     }
 
     /// Linearizes the start of owned delivery work against a receive stop.
@@ -180,7 +179,7 @@ impl SubscriptionControl {
         if first {
             *stored = Some(Arc::new(reason));
         }
-        self.cancelled.store(true, Ordering::Release);
+        self.cancelled.store(true);
         first
     }
 
@@ -256,13 +255,13 @@ impl SubscriptionControl {
         #[cfg(test)]
         {
             let mut probe = self.cancellation_probe.lock().unwrap_or_else(PoisonError::into_inner);
-            self.cancelled.store(true, Ordering::Release);
+            self.cancelled.store(true);
             if let Some(probe) = probe.as_mut() {
                 probe.requested.get_or_insert_with(|| probe.started.elapsed());
             }
         }
         #[cfg(not(test))]
-        self.cancelled.store(true, Ordering::Release);
+        self.cancelled.store(true);
         #[cfg(test)]
         crate::internal::test_wait_probe::announce("sync_cancel_requested");
     }
@@ -377,10 +376,9 @@ impl SubscriptionControl {
 
 #[cfg(test)]
 mod worker_join_tests {
+    use qubit_atomic::atomic::primitive::AtomicUsize;
     use std::panic::AssertUnwindSafe;
     use std::sync::Arc;
-    use std::sync::atomic::AtomicUsize;
-    use std::sync::atomic::Ordering;
     use std::sync::mpsc;
     use std::thread;
     use std::time::Duration;
@@ -449,7 +447,7 @@ mod worker_join_tests {
 
     impl Drop for PanickingDrop {
         fn drop(&mut self) {
-            self.0.fetch_add(1, Ordering::SeqCst);
+            self.0.seq_cst().fetch_add(1);
             panic!("panic payload destructor panic");
         }
     }
@@ -465,8 +463,8 @@ mod worker_join_tests {
 
         let result = std::panic::catch_unwind(AssertUnwindSafe(|| control.join_worker_panicked()));
         assert!(result.expect("payload destructor panic is contained"));
-        assert_eq!(drops.load(Ordering::SeqCst), 1);
+        assert_eq!(drops.load_seq_cst(), 1);
         assert!(control.join_worker_panicked());
-        assert_eq!(drops.load(Ordering::SeqCst), 1);
+        assert_eq!(drops.load_seq_cst(), 1);
     }
 }

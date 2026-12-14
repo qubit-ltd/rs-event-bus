@@ -7,6 +7,7 @@
 // =============================================================================
 //! Internal asynchronous subscription state.
 
+use qubit_atomic::atomic::primitive::AtomicU8;
 use std::future::Future;
 use std::future::poll_fn;
 use std::pin::Pin;
@@ -14,8 +15,6 @@ use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::PoisonError;
 use std::sync::Weak;
-use std::sync::atomic::AtomicU8;
-use std::sync::atomic::Ordering;
 use std::task::Poll;
 
 use qubit_id::Id;
@@ -131,7 +130,7 @@ impl<T: 'static> AsyncSubscriptionControl<T> {
     #[must_use = "the subscription lifecycle state should be observed"]
     #[inline]
     pub(in crate::facade::async_subscription) fn run_state(&self) -> AsyncSubscriptionRunState {
-        AsyncSubscriptionRunState::from_atomic(self.run_state.load(Ordering::Acquire))
+        AsyncSubscriptionRunState::from_atomic(self.run_state.load())
     }
 
     /// Transitions a live subscription into the public runner state.
@@ -140,16 +139,14 @@ impl<T: 'static> AsyncSubscriptionControl<T> {
     /// True if this call changed `Unstarted` or `Paused` to `Running`.
     #[must_use = "the caller must know whether it acquired the run state"]
     pub(in crate::facade::async_subscription) fn enter_run(&self) -> bool {
-        let mut current = self.run_state.load(Ordering::Acquire);
+        let mut current = self.run_state.load();
         loop {
             match AsyncSubscriptionRunState::from_atomic(current) {
                 AsyncSubscriptionRunState::Unstarted | AsyncSubscriptionRunState::Paused => {
-                    match self.run_state.compare_exchange_weak(
-                        current,
-                        AsyncSubscriptionRunState::Running as u8,
-                        Ordering::AcqRel,
-                        Ordering::Acquire,
-                    ) {
+                    match self
+                        .run_state
+                        .compare_exchange_weak(current, AsyncSubscriptionRunState::Running as u8)
+                    {
                         Ok(_) => return true,
                         Err(actual) => current = actual,
                     }
@@ -164,8 +161,7 @@ impl<T: 'static> AsyncSubscriptionControl<T> {
     /// Marks this subscription terminal. A running guard cannot undo it.
     #[inline]
     pub(in crate::facade::async_subscription) fn mark_stopped(&self) {
-        self.run_state
-            .store(AsyncSubscriptionRunState::Stopped as u8, Ordering::Release);
+        self.run_state.store(AsyncSubscriptionRunState::Stopped as u8);
     }
 
     /// Merges live scheduler gauges with retained final counters after close.

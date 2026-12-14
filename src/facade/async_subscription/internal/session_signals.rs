@@ -7,14 +7,13 @@
 // =============================================================================
 //! Stop, terminal-error and start-gate state shared by a subscription session.
 
+use qubit_atomic::atomic::primitive::AtomicBool;
 use std::error::Error;
 use std::panic::AssertUnwindSafe;
 use std::panic::catch_unwind;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::PoisonError;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::Ordering;
 
 use crate::error::ReceiveError;
 use crate::facade::async_event_bus::AsyncSignal;
@@ -85,7 +84,7 @@ impl SessionSignals {
     #[must_use]
     #[inline]
     pub(in crate::facade) fn is_stopped(&self) -> bool {
-        self.stopped.load(Ordering::Acquire)
+        self.stopped.load()
     }
 
     /// Borrows the wake registry used by stop-aware asynchronous waits.
@@ -133,7 +132,7 @@ impl SessionSignals {
                 *stop_mode = Some(mode);
             }
             drop(stop_mode);
-            self.stopped.store(true, Ordering::Release);
+            self.stopped.store(true);
         }
         self.signal.notify();
     }
@@ -157,7 +156,7 @@ impl SessionSignals {
             }
             drop(stored);
             *self.stop_mode.lock().unwrap_or_else(PoisonError::into_inner) = Some(ShutdownMode::Immediate);
-            self.stopped.store(true, Ordering::Release);
+            self.stopped.store(true);
             first
         };
         self.signal.notify();
@@ -217,10 +216,10 @@ impl SessionSignals {
     #[must_use]
     pub(in crate::facade) fn mark_started(&self, started: &AtomicBool) -> bool {
         let _start_gate = self.start_gate.lock().unwrap_or_else(PoisonError::into_inner);
-        if self.stopped.load(Ordering::Acquire) && !self.stopping_gracefully() {
+        if self.stopped.load() && !self.stopping_gracefully() {
             return false;
         }
-        started.store(true, Ordering::Release);
+        started.store(true);
         true
     }
 
@@ -235,17 +234,16 @@ impl SessionSignals {
     #[must_use = "Only admitted handler invocations may enter user code."]
     pub(in crate::facade::async_subscription) fn admit_handler(&self) -> bool {
         let _start_gate = self.start_gate.lock().unwrap_or_else(PoisonError::into_inner);
-        !self.stopped.load(Ordering::Acquire) || self.stopping_gracefully()
+        !self.stopped.load() || self.stopping_gracefully()
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use qubit_atomic::atomic::primitive::AtomicUsize;
     use std::error::Error;
     use std::io::Error as IoError;
     use std::sync::Arc;
-    use std::sync::atomic::AtomicUsize;
-    use std::sync::atomic::Ordering;
 
     use super::SessionSignals;
     use crate::error::ReceiveError;
@@ -264,7 +262,7 @@ mod tests {
 
     impl Drop for PanicOnDrop {
         fn drop(&mut self) {
-            self.0.fetch_add(1, Ordering::SeqCst);
+            self.0.seq_cst().fetch_add(1);
             panic!("secondary dead-letter error drop panic");
         }
     }
@@ -295,6 +293,6 @@ mod tests {
         assert_eq!(event_id.as_str(), "first-event");
         assert_eq!(message.as_ref(), "first failure");
         assert_eq!(source.to_string(), "first source");
-        assert_eq!(drops.load(Ordering::SeqCst), 1);
+        assert_eq!(drops.load_seq_cst(), 1);
     }
 }

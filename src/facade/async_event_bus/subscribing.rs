@@ -9,7 +9,6 @@
 
 use std::sync::Arc;
 use std::sync::PoisonError;
-use std::sync::atomic::Ordering;
 
 use qubit_id::Id;
 
@@ -115,7 +114,7 @@ impl AsyncEventBus {
         let id = self
             .inner
             .next_subscription_id
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |current| current.checked_add(1))
+            .try_fetch_inc()
             .map(Id::new)
             .map_err(|_| {
                 SubscribeError::Configuration(ConfigurationError::InvalidField {
@@ -199,11 +198,10 @@ impl AsyncEventBus {
 
 #[cfg(test)]
 mod tests {
+    use qubit_atomic::atomic::primitive::AtomicUsize;
     use std::future::Future;
     use std::io::Error as IoError;
     use std::sync::Arc;
-    use std::sync::atomic::AtomicUsize;
-    use std::sync::atomic::Ordering;
     use std::task::Context;
     use std::task::Poll;
     use std::task::Waker;
@@ -265,7 +263,7 @@ mod tests {
             &'a self,
             _: SpiSubscriptionRequest,
         ) -> SpiFuture<'a, Result<Box<dyn AsyncEventSubscriptionSpi>, SpiError>> {
-            self.calls.fetch_add(1, Ordering::AcqRel);
+            self.calls.fetch_add(1);
             Box::pin(async {
                 Err(SpiError::Operation {
                     provider_id: "overflow-probe".into(),
@@ -300,7 +298,7 @@ mod tests {
         });
         let bus = AsyncEventBus::from_spi(ProviderId::new("overflow-probe").expect("valid provider"), spi.clone())
             .expect("valid provider capabilities");
-        bus.inner.next_subscription_id.store(u64::MAX, Ordering::Release);
+        bus.inner.next_subscription_id.store(u64::MAX);
 
         let result = drive_ready(
             bus.subscribe(
@@ -313,7 +311,7 @@ mod tests {
             field: "subscription_id", message
         })) if message.as_ref() == "bus-local subscription ID space is exhausted")
         );
-        assert_eq!(spi.calls.load(Ordering::Acquire), 0, "provider SPI must not be called");
+        assert_eq!(spi.calls.load(), 0, "provider SPI must not be called");
         let exhausted_id = Id::new(u64::MAX);
         assert!(
             bus.inner.scheduler.register(exhausted_id),

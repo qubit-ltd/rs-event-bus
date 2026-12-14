@@ -7,6 +7,8 @@
 // =============================================================================
 //! Private clock-wake contract: public clocks do not expose owner notification.
 
+use qubit_atomic::atomic::primitive::AtomicBool;
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::error::Error;
 use std::io::Error as IoError;
 use std::num::NonZeroU32;
@@ -15,9 +17,6 @@ use std::panic::catch_unwind;
 use std::sync::Arc;
 use std::sync::Condvar;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
@@ -109,7 +108,7 @@ impl MonotonicClock for SamplingClock {
         let now = self.manual.now();
         let _ = self
             .sampled
-            .send((self.attempts.load(Ordering::SeqCst), now.elapsed_since_origin()));
+            .send((self.attempts.load_seq_cst(), now.elapsed_since_origin()));
         now
     }
     fn new_timer(&self) -> Arc<dyn Timer> {
@@ -148,7 +147,7 @@ impl EventSubscriptionSpi for FailingReceiver {
         self.inner.receive(timeout)
     }
     fn settle(&mut self, _: &SettlementToken, _: DeliveryDisposition) -> Result<(), SpiError> {
-        self.attempts.fetch_add(1, Ordering::SeqCst);
+        self.attempts.seq_cst().fetch_add(1);
         Err(SpiError::Operation {
             provider_id: "clock-test".into(),
             operation: "settle",
@@ -235,10 +234,10 @@ fn test_sync_settlement_clock_wake_respects_backoff_and_total_deadline() {
     manual.advance(Duration::from_millis(9)).expect("advance");
     bus.inner.scheduler.notify(subscription.id());
     sampled_at(&sampled_rx, 1, Duration::from_millis(9));
-    assert_eq!(attempts.load(Ordering::SeqCst), 1, "wake before due time cannot retry");
+    assert_eq!(attempts.load_seq_cst(), 1, "wake before due time cannot retry");
     bus.inner.scheduler.notify(subscription.id());
     sampled_at(&sampled_rx, 1, Duration::from_millis(9));
-    assert_eq!(attempts.load(Ordering::SeqCst), 1, "repeated early wake cannot retry");
+    assert_eq!(attempts.load_seq_cst(), 1, "repeated early wake cannot retry");
     manual.advance(Duration::from_millis(1)).expect("advance to retry");
     bus.inner.scheduler.notify(subscription.id());
     assert_eq!(
@@ -255,11 +254,7 @@ fn test_sync_settlement_clock_wake_respects_backoff_and_total_deadline() {
             .expect("deadline stops owner"),
         SettlementTermination::DeadlineExceeded
     );
-    assert_eq!(
-        attempts.load(Ordering::SeqCst),
-        2,
-        "no provider call at the total deadline"
-    );
+    assert_eq!(attempts.load_seq_cst(), 2, "no provider call at the total deadline");
     assert!(matches!(
         subscription.terminal_failure().as_deref(),
         Some(SubscriptionStopReason::Settlement {
@@ -284,7 +279,7 @@ impl MonotonicClock for BrokenClock {
         self.initial.domain()
     }
     fn now(&self) -> MonotonicInstant {
-        if self.attempts.load(Ordering::SeqCst) == 0 {
+        if self.attempts.load_seq_cst() == 0 {
             self.initial.now()
         } else {
             self.foreign.now()
@@ -354,7 +349,7 @@ fn test_sync_settlement_clock_domain_failure_keeps_structured_source_and_attempt
     );
     subscription.cancel().expect("cleanup");
     finish_test_bus_cleanup(cleanup);
-    assert_eq!(attempts.load(Ordering::SeqCst), 1);
+    assert_eq!(attempts.load_seq_cst(), 1);
 }
 
 /// Closed handles retain counters without accumulating controls in the real bus
@@ -433,7 +428,7 @@ impl MonotonicClock for SwitchingClock {
         self.initial.domain()
     }
     fn now(&self) -> MonotonicInstant {
-        if self.switched.load(Ordering::SeqCst) {
+        if self.switched.load_seq_cst() {
             self.foreign.now()
         } else {
             self.initial.now()
@@ -516,7 +511,7 @@ fn test_sync_metrics_clock_failure_preserves_live_subscriptions_without_diagnost
     let callbacks = Arc::new(AtomicUsize::new(0));
     let callback_count = callbacks.clone();
     let _observer = bus.observe_diagnostics(move |_| {
-        callback_count.fetch_add(1, Ordering::SeqCst);
+        callback_count.seq_cst().fetch_add(1);
     });
 
     // Capture the idle subscription's reserved receive under the original
@@ -531,7 +526,7 @@ fn test_sync_metrics_clock_failure_preserves_live_subscriptions_without_diagnost
         Some(Duration::ZERO)
     );
 
-    clock.switched.store(true, Ordering::SeqCst);
+    clock.switched.store_seq_cst(true);
     let snapshot = bus.delivery_metrics();
     assert_eq!(snapshot.running_handlers, 1);
     assert_eq!(snapshot.completed, 1);
@@ -543,9 +538,9 @@ fn test_sync_metrics_clock_failure_preserves_live_subscriptions_without_diagnost
     assert!(subscription.terminal_failure().is_none());
     assert!(idle_subscription.terminal_failure().is_none());
     assert_eq!(idle_subscription.delivery_metrics().metrics.oldest_owned_age, None);
-    assert_eq!(callbacks.load(Ordering::SeqCst), 0);
+    assert_eq!(callbacks.load_seq_cst(), 0);
 
-    clock.switched.store(false, Ordering::SeqCst);
+    clock.switched.store_seq_cst(false);
     drop(release);
     let deadline = Instant::now() + Duration::from_secs(2);
     while bus.delivery_metrics().completed < 2 && Instant::now() < deadline {
@@ -593,11 +588,11 @@ impl EventSubscriptionSpi for SuccessfulSettlementReceiver {
     }
     fn settle(&mut self, token: &SettlementToken, disposition: DeliveryDisposition) -> Result<(), SpiError> {
         self.inner.settle(token, disposition)?;
-        self.successes.fetch_add(1, Ordering::SeqCst);
+        self.successes.seq_cst().fetch_add(1);
         Ok(())
     }
     fn close(&mut self) -> Result<(), SpiError> {
-        self.closes.fetch_add(1, Ordering::SeqCst);
+        self.closes.seq_cst().fetch_add(1);
         self.inner.close()
     }
 }
@@ -639,7 +634,7 @@ fn test_sync_successful_settlement_clock_failure_is_terminal_without_completed_o
     let stopped_error = stopped_rx.recv_timeout(Duration::from_secs(2)).expect("clock stop");
     subscription.cancel().expect("close and join");
     assert_eq!(
-        successes.load(Ordering::SeqCst),
+        successes.load_seq_cst(),
         1,
         "the real provider accepted exactly one settlement"
     );
@@ -694,7 +689,7 @@ impl MonotonicClock for PanicOnceClock {
         self.manual.domain()
     }
     fn now(&self) -> MonotonicInstant {
-        if self.calls.fetch_add(1, Ordering::SeqCst) == 0 {
+        if self.calls.seq_cst().fetch_add(1) == 0 {
             std::panic::panic_any(PanicPayload);
         }
         self.manual.now()
@@ -718,8 +713,8 @@ impl MonotonicClock for PanicAfterReceiveClock {
         let is_handler = thread::current()
             .name()
             .is_some_and(|name| name.starts_with("event-bus-handler-"));
-        if is_handler && self.armed.swap(false, Ordering::SeqCst) {
-            self.panic_seen.store(true, Ordering::SeqCst);
+        if is_handler && self.armed.seq_cst().swap(false) {
+            self.panic_seen.store_seq_cst(true);
             panic!("injected handler-start clock panic");
         }
         self.manual.now()
@@ -771,7 +766,7 @@ impl EventBusSpi for TokenlessAfterReceiveSpi {
 }
 impl EventSubscriptionSpi for TokenlessAfterReceiveSubscription {
     fn receive(&mut self, timeout: Duration) -> Result<ReceiveOutcome, SpiError> {
-        if self.message_seen.swap(false, Ordering::SeqCst) {
+        if self.message_seen.seq_cst().swap(false) {
             let (released, ready) = &*self.gate;
             self.gate_entered.send(()).expect("test owns receive gate");
             let mut released = released.lock().expect("receive gate");
@@ -782,8 +777,8 @@ impl EventSubscriptionSpi for TokenlessAfterReceiveSubscription {
         match self.inner.receive(timeout)? {
             ReceiveOutcome::Message(message) => {
                 let (address, event_id, timestamp, headers, ordering_key, payload, _, metadata) = message.into_parts();
-                self.armed.store(true, Ordering::SeqCst);
-                self.message_seen.store(true, Ordering::SeqCst);
+                self.armed.store_seq_cst(true);
+                self.message_seen.store_seq_cst(true);
                 Ok(ReceiveOutcome::Message(InboundMessage::new(
                     address,
                     event_id,
@@ -799,7 +794,7 @@ impl EventSubscriptionSpi for TokenlessAfterReceiveSubscription {
         }
     }
     fn settle(&mut self, token: &SettlementToken, disposition: DeliveryDisposition) -> Result<(), SpiError> {
-        self.settles.fetch_add(1, Ordering::SeqCst);
+        self.settles.seq_cst().fetch_add(1);
         self.inner.settle(token, disposition)
     }
     fn close(&mut self) -> Result<(), SpiError> {
@@ -843,7 +838,7 @@ fn test_sync_tokenless_handler_start_clock_panic_counts_abandoned_not_completed(
         .subscribe(
             SubscribeRequest::new("panic", topic.clone()).expect("request"),
             move |_| {
-                handler_called.store(true, Ordering::SeqCst);
+                handler_called.store_seq_cst(true);
             },
         )
         .expect("subscribe");
@@ -869,7 +864,7 @@ fn test_sync_tokenless_handler_start_clock_panic_counts_abandoned_not_completed(
         .recv_timeout(Duration::from_secs(2))
         .expect("owner blocks at the gated next receive");
     let panic_deadline = Instant::now() + Duration::from_secs(2);
-    while !panic_seen.load(Ordering::SeqCst) {
+    while !panic_seen.load_seq_cst() {
         assert!(
             Instant::now() < panic_deadline,
             "handler did not reach its injected clock sample"
@@ -911,11 +906,11 @@ fn test_sync_tokenless_handler_start_clock_panic_counts_abandoned_not_completed(
         "the user handler was fenced before its measured call"
     );
     assert!(
-        !called.load(Ordering::SeqCst),
+        !called.load_seq_cst(),
         "handler admission follows the injected clock sample"
     );
     assert_eq!(
-        settles.load(Ordering::SeqCst),
+        settles.load_seq_cst(),
         0,
         "a missing token never becomes an SPI settlement intent"
     );
@@ -989,7 +984,7 @@ fn test_sync_claimed_receive_clock_panic_releases_lease_and_finishes_owner() {
             .cancel()
             .expect("panicked owner still completes cancellation");
         assert_eq!(
-            closes.load(Ordering::SeqCst),
+            closes.load_seq_cst(),
             1,
             "claimed-reservation unwind closes its receiver exactly once"
         );
@@ -1057,7 +1052,7 @@ fn test_sync_actual_handler_admission_respects_stop_and_graceful_drain() {
             } else {
                 let calls = AtomicUsize::new(0);
                 builder = builder.interceptor(move |delivery, next| {
-                    let attempt = calls.fetch_add(1, Ordering::SeqCst);
+                    let attempt = calls.seq_cst().fetch_add(1);
                     if stage == "middleware" || attempt == 1 {
                         let _ = entered_tx.send(());
                         let _ = release_rx.lock().expect("gate").recv();
@@ -1076,7 +1071,7 @@ fn test_sync_actual_handler_admission_respects_stop_and_graceful_drain() {
                         .expect("request")
                         .with_options(builder.build()),
                     move |_| {
-                        let call = callback_calls.fetch_add(1, Ordering::SeqCst);
+                        let call = callback_calls.seq_cst().fetch_add(1);
                         if stage == "retry" && call == 0 {
                             Err(DeliveryError::Handler {
                                 source: Box::new(IoError::other("retry first")),
@@ -1099,7 +1094,7 @@ fn test_sync_actual_handler_admission_respects_stop_and_graceful_drain() {
                     ),
                     mode,
                     stage,
-                    calls.load(Ordering::SeqCst),
+                    calls.load_seq_cst(),
                     error
                 )
             });
@@ -1164,7 +1159,7 @@ fn test_sync_actual_handler_admission_respects_stop_and_graceful_drain() {
                 .expect("stop completes after gate release");
             subscription.cancel().expect("join subscription");
             let expected = usize::from(stage == "retry") + usize::from(mode == "graceful");
-            assert_eq!(calls.load(Ordering::SeqCst), expected, "mode={mode}, stage={stage}");
+            assert_eq!(calls.load_seq_cst(), expected, "mode={mode}, stage={stage}");
             assert_eq!(
                 subscription.delivery_metrics().metrics.handler_duration_count,
                 expected as u64
@@ -1181,7 +1176,7 @@ fn test_sync_clock_sample_watchdog_bounds_nonmatching_stream() {
     let stop = Arc::new(AtomicBool::new(false));
     let producer_stop = stop.clone();
     let producer = thread::spawn(move || {
-        while !producer_stop.load(Ordering::Acquire) {
+        while !producer_stop.load() {
             if sampled_tx.send((0, Duration::ZERO)).is_err() {
                 break;
             }
@@ -1194,7 +1189,7 @@ fn test_sync_clock_sample_watchdog_bounds_nonmatching_stream() {
         let _ = done_tx.send(result.is_err());
     });
     let result = done_rx.recv_timeout(Duration::from_secs(3));
-    stop.store(true, Ordering::Release);
+    stop.store(true);
     producer.join().expect("producer exits");
     waiter.join().expect("waiter contains expected assertion");
     assert!(result.expect("wrong samples must not extend the overall two-second watchdog"));

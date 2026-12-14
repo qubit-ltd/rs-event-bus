@@ -7,10 +7,10 @@
 // =============================================================================
 //! Handler tasks that return delivery ownership to the session owner.
 
+use qubit_atomic::atomic::primitive::AtomicBool;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
 
 use super::PendingDelivery;
 

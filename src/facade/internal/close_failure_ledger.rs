@@ -82,12 +82,11 @@ impl Default for CloseFailureLedger {
 
 #[cfg(test)]
 mod tests {
+    use qubit_atomic::atomic::primitive::AtomicUsize;
     use std::error::Error;
     use std::fmt;
     use std::io;
     use std::sync::Arc;
-    use std::sync::atomic::AtomicUsize;
-    use std::sync::atomic::Ordering;
 
     use crate::error::SpiError;
     use crate::error::SubscriptionCloseFailure;
@@ -112,7 +111,7 @@ mod tests {
 
     impl Drop for DropProbe {
         fn drop(&mut self) {
-            self.0.fetch_add(1, Ordering::AcqRel);
+            self.0.fetch_add(1);
         }
     }
 
@@ -168,7 +167,7 @@ mod tests {
         let stale_snapshot = ledger.record(&overflow);
         drop(stale_snapshot);
         drop(overflow);
-        assert_eq!(drops.load(Ordering::Acquire), 1);
+        assert_eq!(drops.load(), 1);
         assert_eq!(ledger.snapshot().expect("history exists").total_count(), 257);
     }
 }

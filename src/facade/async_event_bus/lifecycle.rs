@@ -15,7 +15,6 @@ use std::panic::resume_unwind;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::PoisonError;
-use std::sync::atomic::Ordering;
 use std::task::Poll;
 use std::time::Duration;
 
@@ -282,7 +281,7 @@ impl AsyncEventBus {
             return Err(LifecycleError::WouldDeadlock { operation: "shutdown" }.into());
         }
         if mode == ShutdownMode::Immediate {
-            self.inner.shutdown_immediate.store(true, Ordering::Release);
+            self.inner.shutdown_immediate.store(true);
             with_bus_scope(bus_key, || self.inner.shutdown_mode_signal.notify());
         }
         let (started_closing, already_closed) = {
@@ -337,12 +336,7 @@ impl AsyncEventBus {
                     }
                 }
             }
-            if self
-                .inner
-                .shutdown_active
-                .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-                .is_ok()
-            {
+            if self.inner.shutdown_active.compare_exchange(false, true).is_ok() {
                 let _leader = ShutdownLeaderGuard::new(self.inner.clone());
                 let already_closed =
                     { *self.inner.state.lock().unwrap_or_else(PoisonError::into_inner) == BusState::Closed };
@@ -358,7 +352,7 @@ impl AsyncEventBus {
                     .await;
             }
             let stopped = wait_until_deadline(&self.inner.shutdown_signal, deadline.as_mut(), bus_key, || {
-                !self.inner.shutdown_active.load(Ordering::Acquire)
+                !self.inner.shutdown_active.load()
             })
             .await?;
             if stopped == WaitOutcome::TimedOut {
@@ -438,7 +432,7 @@ impl AsyncEventBus {
         });
         let report = ShutdownReport::new(
             outcome,
-            self.inner.abandoned_deliveries.load(Ordering::Acquire),
+            self.inner.abandoned_deliveries.load(),
             self.inner.capabilities.durability() == DurabilityCapability::Ephemeral
                 || outcome == ShutdownOutcome::TimedOut,
         );
@@ -539,7 +533,7 @@ impl AsyncEventBus {
     /// Immediate mode if any caller requested it, otherwise `requested`.
     #[inline]
     fn requested_shutdown_mode(&self, requested: ShutdownMode) -> ShutdownMode {
-        if requested == ShutdownMode::Immediate || self.inner.shutdown_immediate.load(Ordering::Acquire) {
+        if requested == ShutdownMode::Immediate || self.inner.shutdown_immediate.load() {
             ShutdownMode::Immediate
         } else {
             requested

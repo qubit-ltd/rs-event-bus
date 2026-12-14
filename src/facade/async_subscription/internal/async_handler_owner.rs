@@ -7,13 +7,12 @@
 // =============================================================================
 //! Shared ownership for asynchronous subscriber callbacks.
 
+use qubit_atomic::atomic::primitive::AtomicBool;
 use std::ops::Deref;
 use std::panic::AssertUnwindSafe;
 use std::panic::catch_unwind;
 use std::sync::Arc;
 use std::sync::Weak;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::Ordering;
 
 use crate::Diagnostic;
 use crate::error::DeliveryError;
@@ -113,7 +112,7 @@ impl<T: 'static> AsyncHandlerOwner<T> {
     /// # Parameters
     /// - `self`: owner whose callback was replaced.
     pub(in crate::facade::async_subscription) fn mark_replaced(&self) {
-        self.replaced.store(true, Ordering::Release);
+        self.replaced.store(true);
     }
 }
 
@@ -152,7 +151,7 @@ impl<T: 'static> Drop for AsyncHandlerOwner<T> {
         let Some(callback) = self.callback.take() else {
             return;
         };
-        if !self.replaced.load(Ordering::Acquire) {
+        if !self.replaced.load() {
             drop(callback);
             return;
         }

@@ -9,11 +9,11 @@
 
 #![allow(clippy::too_many_arguments)]
 
+use qubit_atomic::atomic::primitive::AtomicBool;
 use std::collections::VecDeque;
 use std::panic::AssertUnwindSafe;
 use std::panic::catch_unwind;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
 
 use super::handler_duration_future::HandlerDurationFuture;
 use crate::Diagnostic;

@@ -7,8 +7,6 @@
 // =============================================================================
 //! Cancellation guard for a caller-driven subscription run.
 
-use std::sync::atomic::Ordering;
-
 use super::AsyncSubscriptionControl;
 use crate::facade::AsyncSubscriptionRunState;
 
@@ -44,8 +42,6 @@ impl<T: 'static> Drop for RunStateGuard<'_, T> {
         let _ = self.control.run_state.compare_exchange(
             AsyncSubscriptionRunState::Running as u8,
             AsyncSubscriptionRunState::Paused as u8,
-            Ordering::AcqRel,
-            Ordering::Acquire,
         );
     }
 }

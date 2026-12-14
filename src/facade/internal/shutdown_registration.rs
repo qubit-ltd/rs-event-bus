@@ -66,9 +66,8 @@ impl Drop for ShutdownRegistration<'_> {
 
 #[cfg(test)]
 mod tests {
+    use qubit_atomic::atomic::primitive::AtomicUsize;
     use std::sync::Arc;
-    use std::sync::atomic::AtomicUsize;
-    use std::sync::atomic::Ordering;
     use std::task::Context;
     use std::task::Wake;
     use std::task::Waker;
@@ -84,17 +83,17 @@ mod tests {
 
     impl Drop for WakerLifetime {
         fn drop(&mut self) {
-            self.drops.fetch_add(1, Ordering::SeqCst);
+            self.drops.seq_cst().fetch_add(1);
         }
     }
 
     impl Wake for WakerLifetime {
         fn wake(self: Arc<Self>) {
-            self.wakes.fetch_add(1, Ordering::SeqCst);
+            self.wakes.seq_cst().fetch_add(1);
         }
 
         fn wake_by_ref(self: &Arc<Self>) {
-            self.wakes.fetch_add(1, Ordering::SeqCst);
+            self.wakes.seq_cst().fetch_add(1);
         }
     }
 
@@ -112,14 +111,14 @@ mod tests {
         let context = Context::from_waker(&waker);
 
         assert!(registration.poll(&context).is_pending());
-        assert_eq!(drops.load(Ordering::SeqCst), 0);
-        assert_eq!(wakes.load(Ordering::SeqCst), 0);
+        assert_eq!(drops.load_seq_cst(), 0);
+        assert_eq!(wakes.load_seq_cst(), 0);
 
         drop(waker);
         drop(registration);
 
-        assert_eq!(drops.load(Ordering::SeqCst), 1);
-        assert_eq!(wakes.load(Ordering::SeqCst), 0);
+        assert_eq!(drops.load_seq_cst(), 1);
+        assert_eq!(wakes.load_seq_cst(), 0);
         coordinator.abort_start(generation, std::io::Error::other("test completion"));
         coordinator.release(generation);
     }

@@ -7,9 +7,9 @@
 // =============================================================================
 //! Event bus diagnostics operations.
 
+use qubit_atomic::atomic::primitive::AtomicBool;
 use std::sync::Arc;
 use std::sync::PoisonError;
-use std::sync::atomic::AtomicBool;
 
 use crate::Diagnostic;
 use crate::DiagnosticObserverHandle;

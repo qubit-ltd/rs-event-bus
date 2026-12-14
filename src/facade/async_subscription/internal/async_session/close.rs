@@ -12,7 +12,6 @@ use std::panic::catch_unwind;
 use std::panic::resume_unwind;
 use std::sync::Arc;
 use std::sync::PoisonError;
-use std::sync::atomic::Ordering;
 
 use super::super::AsyncSubscriptionControl;
 use crate::Diagnostic;
@@ -174,7 +173,7 @@ impl<T: Send + Sync + 'static> AsyncSession<T> {
     /// does not promise recovery.
     pub(in crate::facade) fn record_abandoned_delivery(&self) {
         if self.inner.capabilities.durability() == DurabilityCapability::Ephemeral {
-            self.inner.abandoned_deliveries.fetch_add(1, Ordering::AcqRel);
+            self.inner.abandoned_deliveries.fetch_add(1);
             self.metrics.record_abandoned_ephemeral();
         }
     }
@@ -258,9 +257,9 @@ impl<T: Send + Sync + 'static> AsyncSession<T> {
         let bus_key = Arc::as_ptr(&self.inner) as usize;
         let subscription_id = self.id;
         let mut drop_panicked = false;
-        for task in self.tasks.extract_if(.., |task| !task.started.load(Ordering::Acquire)) {
+        for task in self.tasks.extract_if(.., |task| !task.started.load()) {
             if ephemeral {
-                abandoned.fetch_add(1, Ordering::AcqRel);
+                abandoned.fetch_add(1);
                 metrics.record_abandoned_ephemeral();
             }
             let result = with_subscription_scope(bus_key, subscription_id, || {
@@ -282,15 +281,14 @@ impl<T: Send + Sync + 'static> AsyncSession<T> {
 
 #[cfg(test)]
 mod tests {
+    use qubit_atomic::atomic::primitive::AtomicBool;
+    use qubit_atomic::atomic::primitive::AtomicUsize;
     use std::future::Future;
     use std::panic::AssertUnwindSafe;
     use std::panic::catch_unwind;
     use std::pin::Pin;
     use std::sync::Arc;
     use std::sync::Mutex;
-    use std::sync::atomic::AtomicBool;
-    use std::sync::atomic::AtomicUsize;
-    use std::sync::atomic::Ordering;
     use std::task::Context;
     use std::task::Poll;
     use std::task::Waker;
@@ -330,9 +328,9 @@ mod tests {
     impl Drop for Payload {
         fn drop(&mut self) {
             if let Some(drops) = &self.drops {
-                drops.fetch_add(1, Ordering::AcqRel);
+                drops.fetch_add(1);
             }
-            if self.panic_on_drop.swap(false, Ordering::AcqRel) {
+            if self.panic_on_drop.swap(false) {
                 if let Some((bus_key, subscription_id, observed)) = self.scope_panic.take() {
                     std::panic::panic_any(SubscriptionScopePanicPayload {
                         bus_key,
@@ -358,7 +356,6 @@ mod tests {
                     self.bus_key,
                     self.subscription_id,
                 ),
-                Ordering::Release,
             );
         }
     }
@@ -378,7 +375,7 @@ mod tests {
 
     impl Drop for TokenProbe {
         fn drop(&mut self) {
-            self.drops.fetch_add(1, Ordering::AcqRel);
+            self.drops.fetch_add(1);
             assert!(!self.panic_on_drop, "abandoned token probe");
         }
     }
@@ -507,7 +504,7 @@ mod tests {
         session.start_pending_task(ordinary, handler.clone());
         session.start_pending_task(panicking, handler);
         assert!(poll_once(session.tasks[0].future.as_mut()).is_pending());
-        assert!(session.tasks[0].started.load(Ordering::Acquire));
+        assert!(session.tasks[0].started.load());
         lease_receive(session, "ordinary-unstarted", false);
         let id = session.inner.scheduler.take_ready(session.id).expect("dispatch grant");
         let unstarted = session.buffered.pop_front().expect("unstarted delivery");
@@ -518,8 +515,8 @@ mod tests {
 
         session.discard_unstarted_tasks();
         assert_eq!(session.tasks.len(), 1);
-        assert!(session.tasks[0].started.load(Ordering::Acquire));
-        assert_eq!(session.inner.abandoned_deliveries.load(Ordering::Acquire), 2);
+        assert!(session.tasks[0].started.load());
+        assert_eq!(session.inner.abandoned_deliveries.load(), 2);
         assert_eq!(subscription.delivery_metrics().metrics.abandoned_ephemeral, 2);
         assert!(diagnostics.lock().expect("diagnostic lock").iter().any(|diagnostic| {
             matches!(diagnostic, crate::Diagnostic::InternalFailure { origin, .. } if origin.as_ref() == "unstarted_task_drop")
@@ -527,7 +524,7 @@ mod tests {
 
         session.discard_unstarted_tasks();
         assert_eq!(session.tasks.len(), 1);
-        assert_eq!(session.inner.abandoned_deliveries.load(Ordering::Acquire), 2);
+        assert_eq!(session.inner.abandoned_deliveries.load(), 2);
         assert!(block_on(session.close_inner(&subscription.control)).is_ok());
         drop(lease);
         let mut replacement = block_on(
@@ -636,7 +633,7 @@ mod tests {
         let started = handler_started.clone();
         let handler = AsyncHandlerOwner::new(
             move |_| {
-                started.store(true, Ordering::Release);
+                started.store(true);
                 Box::pin(std::future::pending())
             },
             session.inner.clone(),
@@ -644,21 +641,21 @@ mod tests {
         );
         session.start_pending_task(pending, handler);
         assert_eq!(session.tasks.len(), 1);
-        assert!(!session.tasks[0].started.load(Ordering::Acquire));
+        assert!(!session.tasks[0].started.load());
 
         session.signals.stop(ShutdownMode::Immediate);
         session.discard_unstarted_tasks();
 
-        assert!(!handler_started.load(Ordering::Acquire));
-        assert_eq!(payload_drops.load(Ordering::Acquire), 1);
-        assert_eq!(token_drops.load(Ordering::Acquire), 1);
-        assert!(panic_payload_scope_observed.load(Ordering::Acquire));
-        assert_eq!(session.inner.abandoned_deliveries.load(Ordering::Acquire), 1);
+        assert!(!handler_started.load());
+        assert_eq!(payload_drops.load(), 1);
+        assert_eq!(token_drops.load(), 1);
+        assert!(panic_payload_scope_observed.load());
+        assert_eq!(session.inner.abandoned_deliveries.load(), 1);
         assert_eq!(subscription.delivery_metrics().metrics.abandoned_ephemeral, 1);
         assert!(session.inner.scheduler.take_settlement_ready(session.id).is_none());
         assert!(session.tasks.is_empty());
         session.discard_unstarted_tasks();
-        assert_eq!(session.inner.abandoned_deliveries.load(Ordering::Acquire), 1);
+        assert_eq!(session.inner.abandoned_deliveries.load(), 1);
 
         session.inner.scheduler.request_receive(session.id);
         let id = session
@@ -696,7 +693,7 @@ mod tests {
         assert_eq!(pending.lease.id, grant);
         let handler = AsyncHandlerOwner::new(|_| Box::pin(std::future::pending()), session.inner.clone(), session.id);
         session.start_pending_task(pending, handler);
-        session.inner.abandoned_deliveries.fetch_add(1, Ordering::AcqRel);
+        session.inner.abandoned_deliveries.fetch_add(1);
         session.metrics.record_abandoned_ephemeral();
         let task = session.tasks.pop().expect("second task");
         let unwind_result = catch_unwind(AssertUnwindSafe(move || {
@@ -704,9 +701,9 @@ mod tests {
             panic!("begin unrelated unwind");
         }));
         assert!(unwind_result.is_err());
-        assert_eq!(payload_drops.load(Ordering::Acquire), 2);
-        assert_eq!(token_drops.load(Ordering::Acquire), 2);
-        assert_eq!(session.inner.abandoned_deliveries.load(Ordering::Acquire), 2);
+        assert_eq!(payload_drops.load(), 2);
+        assert_eq!(token_drops.load(), 2);
+        assert_eq!(session.inner.abandoned_deliveries.load(), 2);
         assert!(block_on(session.close_inner(&subscription.control)).is_ok());
         drop(lease);
         drop(subscription);
@@ -750,14 +747,14 @@ mod tests {
         );
         assert!(session.completed.is_empty());
         assert!(session.completed_during_settlement.is_empty());
-        assert_eq!(session.inner.abandoned_deliveries.load(Ordering::Acquire), 2);
+        assert_eq!(session.inner.abandoned_deliveries.load(), 2);
         assert_eq!(subscription.delivery_metrics().metrics.abandoned_ephemeral, 2);
 
         session.abandon_queued_and_completed();
         assert!(session.buffered.is_empty());
         assert!(session.completed.is_empty());
         assert!(session.completed_during_settlement.is_empty());
-        assert_eq!(session.inner.abandoned_deliveries.load(Ordering::Acquire), 2);
+        assert_eq!(session.inner.abandoned_deliveries.load(), 2);
         assert_eq!(subscription.delivery_metrics().metrics.abandoned_ephemeral, 2);
         drop(lease);
         drop(subscription);
@@ -783,7 +780,7 @@ mod tests {
 
         session.abandon_buffered();
         assert!(session.buffered.is_empty());
-        assert_eq!(session.inner.abandoned_deliveries.load(Ordering::Acquire), 1);
+        assert_eq!(session.inner.abandoned_deliveries.load(), 1);
         assert_eq!(subscription.delivery_metrics().metrics.abandoned_ephemeral, 1);
         let failed = diagnostics
             .lock()
@@ -801,7 +798,7 @@ mod tests {
             .count();
         assert_eq!(failed, 1);
         session.abandon_buffered();
-        assert_eq!(session.inner.abandoned_deliveries.load(Ordering::Acquire), 1);
+        assert_eq!(session.inner.abandoned_deliveries.load(), 1);
 
         assert!(block_on(session.close_inner(&subscription.control)).is_ok());
         drop(lease);

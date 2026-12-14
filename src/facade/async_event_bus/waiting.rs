@@ -7,10 +7,9 @@
 // =============================================================================
 //! Runtime-neutral async deadline and signal waits.
 
+use qubit_atomic::atomic::primitive::AtomicBool;
 use std::future::Future;
 use std::future::poll_fn;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::Ordering;
 use std::task::Poll;
 use std::time::Duration;
 
@@ -109,7 +108,7 @@ pub(in crate::facade) async fn await_shutdown_or_immediate<F: Future>(
     let mut deadline = deadline;
     let registration = SignalRegistration::new_with_bus_scope(signal, bus_key);
     poll_fn(|cx| {
-        if immediate.load(Ordering::Acquire) {
+        if immediate.load() {
             return Poll::Ready(Ok(ShutdownWait::ImmediateRequested));
         }
         if let Poll::Ready(output) = future.as_mut().poll(cx) {
@@ -123,7 +122,7 @@ pub(in crate::facade) async fn await_shutdown_or_immediate<F: Future>(
             }
         }
         registration.register(cx.waker());
-        if immediate.load(Ordering::Acquire) {
+        if immediate.load() {
             return Poll::Ready(Ok(ShutdownWait::ImmediateRequested));
         }
         Poll::Pending

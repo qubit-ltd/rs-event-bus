@@ -72,13 +72,12 @@ pub struct EventBus {
 mod spawn_failure_tests {
     //! Tests cleanup behavior when provider or scheduler worker creation fails.
 
+    use qubit_atomic::atomic::primitive::AtomicUsize;
     use std::error::Error;
     use std::fmt;
     use std::io::Error as IoError;
     use std::num::NonZeroUsize;
     use std::sync::Arc;
-    use std::sync::atomic::AtomicUsize;
-    use std::sync::atomic::Ordering;
     use std::time::Duration;
 
     use crate::error::ShutdownError;
@@ -170,7 +169,7 @@ mod spawn_failure_tests {
         }
 
         fn close(&mut self) -> Result<(), SpiError> {
-            self.calls.fetch_add(1, Ordering::AcqRel);
+            self.calls.fetch_add(1);
             if self.fail {
                 Err(SpiError::Operation {
                     provider_id: "spawn-test".into(),
@@ -210,7 +209,7 @@ mod spawn_failure_tests {
             IoError::other("synthetic thread spawn failure"),
         );
 
-        assert_eq!(close_calls.load(Ordering::Acquire), 1);
+        assert_eq!(close_calls.load(), 1);
         let source = Error::source(&error).expect("spawn I/O error remains chained");
         assert_eq!(source.to_string(), "synthetic thread spawn failure");
     }
@@ -273,7 +272,7 @@ mod spawn_failure_tests {
             Err(error) => error,
         };
         assert!(matches!(error, SubscribeError::Spi(_)));
-        assert_eq!(close_calls.load(Ordering::Acquire), 1);
+        assert_eq!(close_calls.load(), 1);
         let source = Error::source(&error).expect("spawn source retained");
         assert_eq!(source.to_string(), "synthetic scheduler worker spawn failure");
 
@@ -290,7 +289,7 @@ mod spawn_failure_tests {
             .shutdown(ShutdownMode::Immediate)
             .expect_err("cleanup close failure remains observable");
         assert!(matches!(shutdown_error, ShutdownError::SubscriptionClose(errors) if errors.len() == 2));
-        assert_eq!(close_calls.load(Ordering::Acquire), 2);
+        assert_eq!(close_calls.load(), 2);
     }
 
     #[test]
@@ -333,7 +332,7 @@ mod spawn_failure_tests {
             Error::source(&error).expect("spawn source retained").to_string(),
             "synthetic worker spawn failure"
         );
-        assert_eq!(close_calls.load(Ordering::Acquire), 1);
+        assert_eq!(close_calls.load(), 1);
         assert_eq!(
             diagnostic_receiver
                 .recv_timeout(Duration::from_secs(1))

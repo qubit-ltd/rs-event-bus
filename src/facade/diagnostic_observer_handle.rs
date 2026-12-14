@@ -8,7 +8,6 @@
 //! Handle controlling one diagnostic observer registration.
 
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 
 use super::observer_entry::ObserverEntry;
 
@@ -61,6 +60,6 @@ impl Drop for DiagnosticObserverHandle {
     ///
     /// Callback references already copied into a snapshot remain callable.
     fn drop(&mut self) {
-        self.entry.active.store(false, Ordering::Release);
+        self.entry.active.store(false);
     }
 }

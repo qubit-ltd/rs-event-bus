@@ -13,7 +13,6 @@ use std::any::Any;
 use std::panic::AssertUnwindSafe;
 use std::panic::catch_unwind;
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 
 use qubit_id::Id;
 use qubit_retry::Retry;
@@ -457,7 +456,7 @@ pub(in crate::facade) fn publish_dead_letter_sync<T: Send + Sync + 'static>(
 /// Counts known ephemeral loss and requests that the subscription stop.
 pub(in crate::facade) fn stop_after_dead_letter_failure(inner: &EventBusInner, subscription_id: Id) {
     if inner.capabilities.durability() == DurabilityCapability::Ephemeral {
-        inner.abandoned_deliveries.fetch_add(1, Ordering::AcqRel);
+        inner.abandoned_deliveries.fetch_add(1);
     }
     if let Some(control) = inner
         .subscription_snapshot()

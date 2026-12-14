@@ -7,11 +7,11 @@
 // =============================================================================
 //! Event bus construction operations.
 
+use qubit_atomic::atomic::primitive::AtomicU64;
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicU64;
-use std::sync::atomic::AtomicUsize;
 
 use qubit_clock::MonotonicClock;
 use qubit_clock::StdMonotonicClock;

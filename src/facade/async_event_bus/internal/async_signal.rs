@@ -7,14 +7,13 @@
 // =============================================================================
 //! Waker registration for asynchronous facade state changes.
 
+use qubit_atomic::atomic::primitive::AtomicU64;
 use std::collections::HashMap;
 use std::mem::take;
 use std::panic::AssertUnwindSafe;
 use std::panic::catch_unwind;
 use std::sync::Mutex;
 use std::sync::PoisonError;
-use std::sync::atomic::AtomicU64;
-use std::sync::atomic::Ordering;
 use std::task::Waker;
 
 use crate::internal::panic_payload::dispose_panic_payload;
@@ -83,7 +82,7 @@ impl AsyncSignal {
     #[must_use = "waiter IDs must be retained for registration"]
     #[inline]
     pub(in crate::facade) fn next_waiter_id(&self) -> u64 {
-        self.next_waiter.fetch_add(1, Ordering::Relaxed)
+        self.next_waiter.relaxed().fetch_inc()
     }
 }
 
@@ -99,13 +98,12 @@ fn dispose_waker(waker: Waker) {
 
 #[cfg(test)]
 mod tests {
+    use qubit_atomic::atomic::primitive::AtomicUsize;
     use std::panic::AssertUnwindSafe;
     use std::panic::catch_unwind;
     use std::sync::Arc;
     use std::sync::TryLockError;
     use std::sync::Weak;
-    use std::sync::atomic::AtomicUsize;
-    use std::sync::atomic::Ordering;
     use std::task::RawWaker;
     use std::task::RawWakerVTable;
     use std::task::Wake;
@@ -134,8 +132,8 @@ mod tests {
 
     impl Wake for ConfigurableWake {
         fn wake(self: Arc<Self>) {
-            self.control.counts[self.id].fetch_add(1, Ordering::Relaxed);
-            if self.control.panic_id.load(Ordering::Relaxed) == self.id {
+            self.control.counts[self.id].relaxed().fetch_add(1);
+            if self.control.panic_id.load_relaxed() == self.id {
                 if self.control.panic_payload_drop {
                     std::panic::panic_any(DropPanicPayload);
                 }
@@ -162,7 +160,7 @@ mod tests {
         }
 
         let panic_id = *signal.wakers.lock().unwrap().keys().next().unwrap() as usize;
-        control.panic_id.store(panic_id, Ordering::Relaxed);
+        control.panic_id.store_relaxed(panic_id);
 
         let result = catch_unwind(AssertUnwindSafe(|| signal.notify()));
         if let Err(payload) = result {
@@ -170,20 +168,20 @@ mod tests {
             std::mem::forget(payload);
             panic!("notify propagated a waker panic");
         }
-        assert!(control.counts.iter().all(|count| count.load(Ordering::Relaxed) == 1));
+        assert!(control.counts.iter().all(|count| count.load_relaxed() == 1));
         assert!(signal.wakers.lock().unwrap().is_empty());
 
         signal.notify();
-        assert!(control.counts.iter().all(|count| count.load(Ordering::Relaxed) == 1));
+        assert!(control.counts.iter().all(|count| count.load_relaxed() == 1));
 
         let waker = Waker::from(Arc::new(ConfigurableWake {
             id: panic_id,
             control: Arc::clone(&control),
         }));
-        control.panic_id.store(usize::MAX, Ordering::Relaxed);
+        control.panic_id.store_relaxed(usize::MAX);
         signal.register_waiter(WAITER_COUNT as u64, &waker);
         signal.notify();
-        assert_eq!(2, control.counts[panic_id].load(Ordering::Relaxed));
+        assert_eq!(2, control.counts[panic_id].load_relaxed());
         assert!(signal.wakers.lock().unwrap().is_empty());
     }
 
@@ -232,7 +230,7 @@ mod tests {
         // SAFETY: wake consumes this waker's owned reference.
         let probe = unsafe { Arc::<CloneDropProbe>::from_raw(pointer.cast()) };
         assert_registry_unlocked(&probe);
-        probe.wake_count.fetch_add(1, Ordering::Relaxed);
+        probe.wake_count.relaxed().fetch_add(1);
     }
 
     unsafe fn wake_probe_by_ref(pointer: *const ()) {
@@ -256,7 +254,7 @@ mod tests {
         signal.register_waiter(1, &waker);
         waker.wake_by_ref();
         signal.notify();
-        assert_eq!(probe.wake_count.load(Ordering::Relaxed), 1);
+        assert_eq!(probe.wake_count.load_relaxed(), 1);
         signal.register_waiter(2, &waker);
         signal.unregister(2);
         drop(waker);
@@ -276,10 +274,10 @@ mod tests {
         signal.register_waiter(1, &waker);
         signal.register_waiter(1, &waker);
         signal.notify();
-        assert_eq!(1, probe.wake_count.load(Ordering::Relaxed));
+        assert_eq!(1, probe.wake_count.load_relaxed());
         signal.register_waiter(1, &waker);
         signal.notify();
-        assert_eq!(2, probe.wake_count.load(Ordering::Relaxed));
+        assert_eq!(2, probe.wake_count.load_relaxed());
         drop(waker);
     }
 
@@ -297,11 +295,11 @@ mod tests {
         signal.register_waiter(9, &waker);
         signal.unregister(9);
         signal.notify();
-        assert_eq!(0, probe.wake_count.load(Ordering::Relaxed));
+        assert_eq!(0, probe.wake_count.load_relaxed());
 
         signal.register_waiter(9, &waker);
         signal.notify();
-        assert_eq!(1, probe.wake_count.load(Ordering::Relaxed));
+        assert_eq!(1, probe.wake_count.load_relaxed());
         drop(waker);
     }
 
@@ -327,8 +325,8 @@ mod tests {
         signal.register_waiter(1, &second);
         signal.notify();
 
-        assert_eq!(0, first_probe.wake_count.load(Ordering::Relaxed));
-        assert_eq!(1, second_probe.wake_count.load(Ordering::Relaxed));
+        assert_eq!(0, first_probe.wake_count.load_relaxed());
+        assert_eq!(1, second_probe.wake_count.load_relaxed());
         drop(first);
         drop(second);
     }
@@ -352,13 +350,13 @@ mod tests {
     unsafe fn wake_after_clone(pointer: *const ()) {
         // SAFETY: wake consumes this waker's owned Arc reference.
         let probe = unsafe { Arc::<NotifyDuringClone>::from_raw(pointer.cast()) };
-        probe.wake_count.fetch_add(1, Ordering::Relaxed);
+        probe.wake_count.relaxed().fetch_add(1);
     }
 
     unsafe fn wake_by_ref_after_clone(pointer: *const ()) {
         // SAFETY: wake_by_ref borrows the live Arc allocation.
         let probe = unsafe { &*pointer.cast::<NotifyDuringClone>() };
-        probe.wake_count.fetch_add(1, Ordering::Relaxed);
+        probe.wake_count.relaxed().fetch_add(1);
     }
 
     unsafe fn drop_after_clone(pointer: *const ()) {
@@ -386,11 +384,11 @@ mod tests {
 
         signal.register_waiter(1, &waker);
         waker.wake_by_ref();
-        assert_eq!(1, probe.wake_count.load(Ordering::Relaxed));
+        assert_eq!(1, probe.wake_count.load_relaxed());
 
         assert_eq!(1, signal.wakers.lock().unwrap().len());
         signal.notify();
-        assert_eq!(2, probe.wake_count.load(Ordering::Relaxed));
+        assert_eq!(2, probe.wake_count.load_relaxed());
         drop(waker);
     }
 }

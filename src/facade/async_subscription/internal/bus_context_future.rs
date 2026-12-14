@@ -237,16 +237,13 @@ mod tests {
     use super::is_current_subscription_poll;
     use super::with_bus_scope;
 
-    struct CheckSubscriptionScope(Arc<std::sync::atomic::AtomicBool>, usize, qubit_id::Id);
+    struct CheckSubscriptionScope(Arc<qubit_atomic::atomic::primitive::AtomicBool>, usize, qubit_id::Id);
 
     impl Future for CheckSubscriptionScope {
         type Output = ();
 
         fn poll(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Self::Output> {
-            self.0.store(
-                is_current_subscription_poll(self.1, self.2),
-                std::sync::atomic::Ordering::SeqCst,
-            );
+            self.0.store_seq_cst(is_current_subscription_poll(self.1, self.2));
             assert!(!is_current_subscription_poll(
                 self.1,
                 qubit_id::Id::new(self.2.value() + 1)
@@ -259,14 +256,11 @@ mod tests {
 
     impl Drop for CheckSubscriptionScope {
         fn drop(&mut self) {
-            self.0.store(
-                is_current_subscription_poll(self.1, self.2),
-                std::sync::atomic::Ordering::SeqCst,
-            );
+            self.0.store_seq_cst(is_current_subscription_poll(self.1, self.2));
         }
     }
 
-    struct CheckDropScope(Arc<std::sync::atomic::AtomicBool>, usize);
+    struct CheckDropScope(Arc<qubit_atomic::atomic::primitive::AtomicBool>, usize);
 
     impl Future for CheckDropScope {
         type Output = ();
@@ -278,14 +272,13 @@ mod tests {
 
     impl Drop for CheckDropScope {
         fn drop(&mut self) {
-            self.0
-                .store(is_current_bus_poll(self.1), std::sync::atomic::Ordering::SeqCst);
+            self.0.store_seq_cst(is_current_bus_poll(self.1));
         }
     }
 
     #[test]
     fn test_cleanup_future_drop_carries_bus_scope() {
-        let observed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let observed = Arc::new(qubit_atomic::atomic::primitive::AtomicBool::new(false));
         let bus_key = 17;
         let mut future = Box::pin(BusContextFuture::new_with_drop_context(
             bus_key,
@@ -298,7 +291,7 @@ mod tests {
                 .is_pending()
         );
         drop(future);
-        assert!(observed.load(std::sync::atomic::Ordering::SeqCst));
+        assert!(observed.load_seq_cst());
         assert!(!is_current_bus_poll(bus_key));
     }
 
@@ -308,7 +301,7 @@ mod tests {
         let subscription_id = qubit_id::Id::new(7);
         with_bus_scope(bus_key, || {
             assert!(!is_current_subscription_poll(bus_key, subscription_id));
-            let observed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let observed = Arc::new(qubit_atomic::atomic::primitive::AtomicBool::new(false));
             let mut future = Box::pin(BusContextFuture::new_for_subscription(
                 bus_key,
                 subscription_id,
@@ -320,7 +313,7 @@ mod tests {
                     .poll(&mut Context::from_waker(std::task::Waker::noop()))
                     .is_pending()
             );
-            assert!(observed.load(std::sync::atomic::Ordering::SeqCst));
+            assert!(observed.load_seq_cst());
             with_bus_scope(bus_key, || {
                 assert!(!is_current_subscription_poll(bus_key, subscription_id));
                 let mut nested = Box::pin(BusContextFuture::new_for_subscription(
@@ -334,11 +327,11 @@ mod tests {
                         .poll(&mut Context::from_waker(std::task::Waker::noop()))
                         .is_pending()
                 );
-                assert!(observed.load(std::sync::atomic::Ordering::SeqCst));
+                assert!(observed.load_seq_cst());
                 drop(nested);
             });
             drop(future);
-            assert!(observed.load(std::sync::atomic::Ordering::SeqCst));
+            assert!(observed.load_seq_cst());
             assert!(!is_current_subscription_poll(bus_key, subscription_id));
         });
         assert!(!is_current_bus_poll(bus_key));

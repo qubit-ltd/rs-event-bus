@@ -350,6 +350,8 @@ fn dispose_shutdown_result(result: ShutdownResult) {
 
 #[cfg(test)]
 mod tests {
+    use qubit_atomic::atomic::primitive::AtomicBool;
+    use qubit_atomic::atomic::primitive::AtomicUsize;
     use std::fmt::Display;
     use std::fmt::Formatter;
     use std::io::Error;
@@ -358,9 +360,6 @@ mod tests {
     use std::sync::Arc;
     use std::sync::Barrier;
     use std::sync::Weak;
-    use std::sync::atomic::AtomicBool;
-    use std::sync::atomic::AtomicUsize;
-    use std::sync::atomic::Ordering;
     use std::sync::mpsc;
     use std::task::Context;
     use std::task::Poll;
@@ -439,7 +438,7 @@ mod tests {
 
         impl Drop for PanicOnDrop {
             fn drop(&mut self) {
-                self.0.store(true, Ordering::SeqCst);
+                self.0.store_seq_cst(true);
                 panic!("provider error destructor");
             }
         }
@@ -459,7 +458,7 @@ mod tests {
 
         let completion = catch_unwind(AssertUnwindSafe(|| coordinator.finish(generation, Err(result))));
         assert!(completion.is_ok(), "unobserved result destructor panic is contained");
-        assert!(dropped.load(Ordering::SeqCst), "provider error destructor runs");
+        assert!(dropped.load_seq_cst(), "provider error destructor runs");
         assert!(coordinator.state.try_lock().is_ok(), "state mutex remains unpoisoned");
 
         let (leader, next_generation) = coordinator.begin(ShutdownMode::Immediate);
@@ -575,8 +574,8 @@ mod tests {
         }
         impl Wake for ConditionalWake {
             fn wake(self: Arc<Self>) {
-                self.calls.fetch_add(1, Ordering::SeqCst);
-                if self.panic_on_wake.load(Ordering::SeqCst) {
+                self.calls.seq_cst().fetch_add(1);
+                if self.panic_on_wake.load_seq_cst() {
                     std::panic::panic_any(PanicPayload);
                 }
             }
@@ -605,15 +604,15 @@ mod tests {
                 .poll_result(generation, &mut count_token, &Context::from_waker(&second_waker))
                 .is_pending()
         );
-        first.panic_on_wake.store(true, Ordering::SeqCst);
-        second.panic_on_wake.store(true, Ordering::SeqCst);
+        first.panic_on_wake.store_seq_cst(true);
+        second.panic_on_wake.store_seq_cst(true);
 
         let completion = catch_unwind(AssertUnwindSafe(|| {
             coordinator.finish(generation, Ok(ShutdownOutcome::Complete));
         }));
         assert!(completion.is_ok(), "observer waker panic must not escape completion");
-        assert_eq!(first.calls.load(Ordering::SeqCst), 1);
-        assert_eq!(second.calls.load(Ordering::SeqCst), 1);
+        assert_eq!(first.calls.load_seq_cst(), 1);
+        assert_eq!(second.calls.load_seq_cst(), 1);
         coordinator.release(generation);
         coordinator.release(generation);
     }
@@ -623,7 +622,7 @@ mod tests {
         struct Count(AtomicUsize);
         impl Wake for Count {
             fn wake(self: Arc<Self>) {
-                self.0.fetch_add(1, Ordering::SeqCst);
+                self.0.seq_cst().fetch_add(1);
             }
         }
         let coordinator = ShutdownCoordinator::new();
@@ -654,8 +653,8 @@ mod tests {
         );
         coordinator.release(generation);
         coordinator.finish(generation, Ok(ShutdownOutcome::Complete));
-        assert_eq!(first.0.load(Ordering::SeqCst), 0);
-        assert_eq!(latest.0.load(Ordering::SeqCst), 1);
+        assert_eq!(first.0.load_seq_cst(), 0);
+        assert_eq!(latest.0.load_seq_cst(), 1);
         assert!(
             coordinator
                 .poll_result(generation, &mut token, &Context::from_waker(Waker::noop()))
@@ -725,7 +724,7 @@ mod tests {
         }
         impl Wake for ReentrantDrop {
             fn wake(self: Arc<Self>) {
-                self.wake_count.fetch_add(1, Ordering::SeqCst);
+                self.wake_count.seq_cst().fetch_add(1);
             }
         }
         impl Drop for ReentrantDrop {
@@ -773,7 +772,7 @@ mod tests {
             _ => panic!("unknown operation"),
         }
         assert_eq!(
-            wake_count.load(Ordering::SeqCst),
+            wake_count.load_seq_cst(),
             usize::from(matches!(operation, "finish" | "abort")),
             "only completion should wake a pending observer",
         );
