@@ -37,7 +37,7 @@ fi
 
 if [[ $mode == contract ]]; then
     package_list=$1
-    "$python_bin" -B -m unittest discover -s "$project_root/scripts/tests" -p 'documentation_contract_tests.py'
+    "$python_bin" -B -m unittest discover -s "$project_root/scripts/tests" -p '*_tests.py'
     "$python_bin" -B "$project_root/scripts/check_documentation_contract.py" --root "$project_root" --package-list "$package_list"
     exit $?
 fi
