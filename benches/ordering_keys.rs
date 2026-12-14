@@ -22,9 +22,8 @@ use std::num::NonZeroUsize;
 use std::pin::Pin;
 use std::pin::pin;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
+use qubit_atomic::atomic::primitive::AtomicBool;
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::task::Context;
 use std::task::Poll;
 use std::task::Waker;
@@ -163,11 +162,11 @@ fn observe_first_wave<F: Future>(
         .expect("ordering sample operations overflow the first-wave poll limit");
     for _ in 0..poll_limit {
         assert!(runner.as_mut().poll(context).is_pending());
-        if peak.load(Ordering::Relaxed) == expected {
+        if peak.load_relaxed() == expected {
             break;
         }
     }
-    let observed = peak.load(Ordering::Relaxed);
+    let observed = peak.load_relaxed();
     assert_eq!(observed, expected);
     observed
 }
@@ -183,11 +182,11 @@ fn timed_drain<F: Future>(
     let process_cpu_start = cpu_nanoseconds(2);
     let cpu_start = cpu_nanoseconds(3);
     let start = Instant::now();
-    released.store(true, Ordering::Relaxed);
+    released.store_relaxed(true);
     let mut runner_stopped = false;
     // Complete the fixed operation count; CI/job timeouts bound a hung run
     // without making elapsed time a benchmark correctness threshold.
-    while completed.load(Ordering::Relaxed) != operations {
+    while completed.load_relaxed() != operations {
         if black_box(runner.as_mut().poll(context)).is_ready() {
             runner_stopped = true;
             break;
@@ -261,15 +260,15 @@ fn facade_sample(active_keys: usize, limit: usize, workload: &str, operations: u
     let handler_peak = peak.clone();
     let mut runner = Box::pin(subscription.run(move |delivery| {
         black_box(delivery);
-        let current = handler_active.fetch_add(1, Ordering::Relaxed) + 1;
-        handler_peak.fetch_max(current, Ordering::Relaxed);
+        let current = handler_active.relaxed().fetch_add(1) + 1;
+        handler_peak.relaxed().fetch_max(current);
         let released = handler_release.clone();
         let completed = handler_completed.clone();
         let active = handler_active.clone();
         poll_fn(move |_| {
-            if released.load(Ordering::Relaxed) {
-                active.fetch_sub(1, Ordering::Relaxed);
-                completed.fetch_add(1, Ordering::Relaxed);
+            if released.load_relaxed() {
+                active.relaxed().fetch_sub(1);
+                completed.relaxed().fetch_add(1);
                 Poll::Ready(Ok(()))
             } else {
                 Poll::Pending
@@ -300,7 +299,7 @@ fn facade_sample(active_keys: usize, limit: usize, workload: &str, operations: u
     assert!(shutdown_report.provider_may_have_abandoned_deliveries);
     assert!(!runner_stopped, "runner stopped before completing the sample");
     assert_eq!(
-        black_box(completed.load(Ordering::Relaxed)),
+        black_box(completed.load_relaxed()),
         operations,
         "sample did not complete all deliveries"
     );

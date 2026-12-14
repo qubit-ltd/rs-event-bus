@@ -17,7 +17,6 @@ pub(crate) mod benchmark {
     use super::async_signal::AsyncSignal;
     use crate::CallbackCounts;
     use crate::Instant;
-    use crate::Ordering;
     use crate::black_box;
     use crate::make_waker;
 
@@ -37,9 +36,9 @@ pub(crate) mod benchmark {
         }
         let elapsed = start.elapsed().as_nanos() / ITERATIONS as u128;
         signal.notify();
-        let clones = first_counts.clones.load(Ordering::Relaxed) + second_counts.clones.load(Ordering::Relaxed);
-        let drops = first_counts.drops.load(Ordering::Relaxed) + second_counts.drops.load(Ordering::Relaxed);
-        let wakes = first_counts.wakes.load(Ordering::Relaxed) + second_counts.wakes.load(Ordering::Relaxed);
+        let clones = first_counts.clones.load_relaxed() + second_counts.clones.load_relaxed();
+        let drops = first_counts.drops.load_relaxed() + second_counts.drops.load_relaxed();
+        let wakes = first_counts.wakes.load_relaxed() + second_counts.wakes.load_relaxed();
         black_box((elapsed, clones, drops, wakes))
     }
 }

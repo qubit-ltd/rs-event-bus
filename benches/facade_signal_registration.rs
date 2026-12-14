@@ -9,8 +9,8 @@
 
 use std::hint::black_box;
 use std::sync::Arc;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
+use qubit_atomic::atomic::primitive::AtomicUsize;
+use qubit_atomic::atomic::RmwOrder;
 use std::task::Context;
 use std::task::Poll;
 use std::task::RawWaker;
@@ -53,7 +53,7 @@ struct CallbackCounts {
 unsafe fn clone_waker(data: *const ()) -> RawWaker {
     // SAFETY: Each RawWaker owns exactly one Arc reference to CallbackCounts.
     let counts = unsafe { Arc::<CallbackCounts>::from_raw(data.cast()) };
-    counts.clones.fetch_add(1, Ordering::Relaxed);
+    counts.clones.relaxed().fetch_add(1);
     let cloned = Arc::clone(&counts);
     let _ = Arc::into_raw(counts);
     RawWaker::new(Arc::into_raw(cloned).cast(), &WAKER_VTABLE)
@@ -62,19 +62,19 @@ unsafe fn clone_waker(data: *const ()) -> RawWaker {
 unsafe fn wake_waker(data: *const ()) {
     // SAFETY: wake consumes the RawWaker's one owned Arc reference.
     let counts = unsafe { Arc::<CallbackCounts>::from_raw(data.cast()) };
-    counts.wakes.fetch_add(1, Ordering::Relaxed);
+    counts.wakes.relaxed().fetch_add(1);
 }
 
 unsafe fn wake_waker_by_ref(data: *const ()) {
     // SAFETY: The caller retains the RawWaker's owned Arc reference.
     let counts = unsafe { &*data.cast::<CallbackCounts>() };
-    counts.wakes.fetch_add(1, Ordering::Relaxed);
+    counts.wakes.relaxed().fetch_add(1);
 }
 
 unsafe fn drop_waker(data: *const ()) {
     // SAFETY: Drop consumes the RawWaker's one owned Arc reference.
     let counts = unsafe { Arc::<CallbackCounts>::from_raw(data.cast()) };
-    counts.drops.fetch_add(1, Ordering::Relaxed);
+    counts.drops.relaxed().fetch_add(1);
 }
 
 static WAKER_VTABLE: RawWakerVTable = RawWakerVTable::new(clone_waker, wake_waker, wake_waker_by_ref, drop_waker);
@@ -93,7 +93,7 @@ struct RunnerWaker {
 unsafe fn clone_runner_waker(data: *const ()) -> RawWaker {
     // SAFETY: Each RawWaker owns exactly one Arc reference to RunnerWaker.
     let runner = unsafe { Arc::<RunnerWaker>::from_raw(data.cast()) };
-    runner.counts.clones.fetch_add(1, Ordering::Relaxed);
+    runner.counts.clones.relaxed().fetch_add(1);
     let cloned = Arc::clone(&runner);
     let _ = Arc::into_raw(runner);
     RawWaker::new(Arc::into_raw(cloned).cast(), &RUNNER_WAKER_VTABLE)
@@ -102,21 +102,21 @@ unsafe fn clone_runner_waker(data: *const ()) -> RawWaker {
 unsafe fn wake_runner(data: *const ()) {
     // SAFETY: wake consumes the RawWaker's one owned Arc reference.
     let runner = unsafe { Arc::<RunnerWaker>::from_raw(data.cast()) };
-    runner.counts.wakes.fetch_add(1, Ordering::Relaxed);
+    runner.counts.wakes.relaxed().fetch_add(1);
     runner.thread.unpark();
 }
 
 unsafe fn wake_runner_by_ref(data: *const ()) {
     // SAFETY: wake_by_ref borrows the live Arc allocation.
     let runner = unsafe { &*data.cast::<RunnerWaker>() };
-    runner.counts.wakes.fetch_add(1, Ordering::Relaxed);
+    runner.counts.wakes.relaxed().fetch_add(1);
     runner.thread.unpark();
 }
 
 unsafe fn drop_runner_waker(data: *const ()) {
     // SAFETY: drop consumes the RawWaker's one owned Arc reference.
     let runner = unsafe { Arc::<RunnerWaker>::from_raw(data.cast()) };
-    runner.counts.drops.fetch_add(1, Ordering::Relaxed);
+    runner.counts.drops.relaxed().fetch_add(1);
 }
 
 static RUNNER_WAKER_VTABLE: RawWakerVTable =
@@ -158,7 +158,7 @@ fn sample_end_to_end() -> (u128, usize, usize, usize) {
         let handled = Arc::clone(&handled_by_runner);
         async move {
             delivery.acknowledgement().ack().expect("delivery acknowledges");
-            handled.fetch_add(1, Ordering::Release);
+            handled.rmw(RmwOrder::Release).fetch_add(1);
             Ok(())
         }
     }));
@@ -182,13 +182,13 @@ fn sample_end_to_end() -> (u128, usize, usize, usize) {
         let _receipt = block_on(bus.publish(black_box(request))).expect("local publish succeeds");
         let expected = index + 1;
         let deadline = Instant::now() + std::time::Duration::from_secs(5);
-        while handled.load(Ordering::Acquire) < expected && Instant::now() < deadline {
+        while handled.load() < expected && Instant::now() < deadline {
             let _ = runner.as_mut().poll(&mut context);
             std::thread::yield_now();
         }
         assert_eq!(
             expected,
-            handled.load(Ordering::Acquire),
+            handled.load(),
             "runner handled each publication"
         );
         assert!(
@@ -201,9 +201,9 @@ fn sample_end_to_end() -> (u128, usize, usize, usize) {
     let _shutdown_report = block_on(bus.shutdown(ShutdownMode::Immediate)).expect("bus shuts down");
     (
         elapsed,
-        callback_counts.clones.load(Ordering::Relaxed),
-        callback_counts.drops.load(Ordering::Relaxed),
-        callback_counts.wakes.load(Ordering::Relaxed),
+        callback_counts.clones.load_relaxed(),
+        callback_counts.drops.load_relaxed(),
+        callback_counts.wakes.load_relaxed(),
     )
 }
 
