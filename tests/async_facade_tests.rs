@@ -4583,6 +4583,9 @@ fn test_async_dead_letter_record_survives_handler_error_display_panic() {
     let (record_tx, record_rx) = std::sync::mpsc::channel();
     let mut source_run = None;
     let mut dead_letter_run = None;
+    let mut source_subscription_id = None;
+    let mut dead_letter_receiver_id = None;
+    let mut source_reject_gate = None;
 
     block_on(async {
         let options = SubscribeOptions::<u32>::builder()
@@ -4597,9 +4600,9 @@ fn test_async_dead_letter_record_survives_handler_error_display_panic() {
             )
             .await
             .unwrap();
-        let source_subscription_id = source_subscription.id();
+        source_subscription_id = Some(source_subscription.id());
         spi.enqueue(crate::support::fake_spi::inbound_message(Some(SettlementToken::new(
-            source_subscription_id,
+            source_subscription_id.expect("source receiver id"),
             "source-panic-token",
         ))));
         let dead_letter_topic = Topic::<DeadLetterEvent<u32>>::new("test.dead").unwrap();
@@ -4607,12 +4610,18 @@ fn test_async_dead_letter_record_survives_handler_error_display_panic() {
             .subscribe(SubscribeRequest::new("dead-letter-inspector", dead_letter_topic).unwrap())
             .await
             .unwrap();
+        dead_letter_receiver_id = Some(dead_letter_subscription.id());
+        source_reject_gate = Some(spi.gate_reject(
+            source_subscription_id.expect("source receiver id"),
+            "source-panic-token",
+        ));
         dead_letter_run = Some(std::thread::spawn(move || {
             block_on(dead_letter_subscription.run(move |delivery| {
                 let observed = (
                     delivery.payload().reason().to_owned(),
                     delivery.payload().original_event().id().as_str().to_owned(),
                     delivery.payload().subscriber_id().as_str().to_owned(),
+                    delivery.event().id().as_str().to_owned(),
                 );
                 let record_tx = record_tx.clone();
                 async move {
@@ -4637,26 +4646,59 @@ fn test_async_dead_letter_record_survives_handler_error_display_panic() {
             }))
         }));
     });
-    let record = record_rx.recv_timeout(Duration::from_secs(2));
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    let record = record_rx.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()));
+    let record = record.ok();
+    let dead_letter_token = record.as_ref().map(|(_, _, _, id)| id.clone());
+    let mut dead_letter_disposition = None;
+    while std::time::Instant::now() < deadline {
+        dead_letter_disposition = dead_letter_token
+            .as_deref()
+            .and_then(|token| spi.disposition(dead_letter_receiver_id.expect("dead-letter receiver id"), token));
+        if dead_letter_disposition == Some(DeliveryDisposition::Accept) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    let source_id = source_subscription_id.expect("source receiver id");
+    let source_disposition_before_release = spi.disposition(source_id, "source-panic-token");
+    source_reject_gate.take().expect("source Reject gate").release();
     assert!(
-        record.is_ok(),
-        "dead-letter record is delivered; source finished={}, dead-letter finished={}, operations={:?}",
-        source_run.as_ref().is_some_and(std::thread::JoinHandle::is_finished),
-        dead_letter_run
-            .as_ref()
-            .is_some_and(std::thread::JoinHandle::is_finished),
-        spi.operation_log()
+        record.is_some(),
+        "dead-letter record missing; source={:?}, dead-letter={:?}",
+        spi.disposition(source_id, "source-panic-token"),
+        dead_letter_disposition
     );
-    let (reason, original_event_id, subscriber_id) = record.unwrap();
+    assert_eq!(
+        dead_letter_disposition,
+        Some(DeliveryDisposition::Accept),
+        "dead-letter Accept missing; source={:?}, dead-letter={:?}",
+        source_disposition_before_release,
+        dead_letter_disposition
+    );
+    assert_eq!(
+        source_disposition_before_release, None,
+        "source Reject completed before dead-letter Accept"
+    );
+    let (reason, original_event_id, subscriber_id, _) = record.unwrap();
     assert_eq!(reason, "handler error formatting panicked");
     assert_eq!(original_event_id, "event-test");
     assert_eq!(subscriber_id, "panic-handler");
     assert_eq!(spi.operation_log().iter().filter(|call| **call == "publish").count(), 1);
-    let settlement_deadline = std::time::Instant::now() + Duration::from_secs(2);
-    while spi.settlement_count() == 0 && std::time::Instant::now() < settlement_deadline {
+    while spi.disposition(source_id, "source-panic-token") != Some(DeliveryDisposition::Reject)
+        && std::time::Instant::now() < deadline
+    {
         std::thread::sleep(Duration::from_millis(2));
     }
-    assert!(spi.settlement_dispositions().contains(&DeliveryDisposition::Reject));
+    let source_disposition = spi.disposition(source_id, "source-panic-token");
+    let dead_letter_disposition = dead_letter_token
+        .as_deref()
+        .and_then(|token| spi.disposition(dead_letter_receiver_id.expect("dead-letter receiver id"), token));
+    assert_eq!(
+        source_disposition,
+        Some(DeliveryDisposition::Reject),
+        "source Reject timed out; source={source_disposition:?}, dead-letter={dead_letter_disposition:?}"
+    );
     let _ = block_on(bus.shutdown(ShutdownMode::Immediate)).expect("shutdown");
     source_run.unwrap().join().unwrap().unwrap();
     dead_letter_run.unwrap().join().unwrap().unwrap();
