@@ -260,6 +260,9 @@ impl AsyncEventSubscriptionSpi for AsyncLocalEventSubscription {
                 if !Arc::ptr_eq(&state.receiver_identity, &token_state.receiver_identity) {
                     return Err(invalid_token_error(Some(queue.topic.as_str()), "foreign_receiver"));
                 }
+                if state.closed || self.shared.closed.load() {
+                    return Err(invalid_token_error(Some(queue.topic.as_str()), "unknown_token"));
+                }
                 if let Some(previous) = token_state.disposition {
                     return if previous == disposition {
                         Ok(())

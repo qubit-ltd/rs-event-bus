@@ -16,10 +16,10 @@ use std::future::Future;
 use std::num::NonZeroU32;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
-use std::sync::atomic::AtomicUsize as StdAtomicUsize;
-use std::sync::atomic::Ordering as StdOrdering;
 use std::sync::Barrier;
 use std::sync::Mutex;
+use std::sync::atomic::AtomicUsize as StdAtomicUsize;
+use std::sync::atomic::Ordering as StdOrdering;
 use std::sync::mpsc;
 use std::task::Context;
 use std::task::Poll;
@@ -101,11 +101,13 @@ struct GatedTimer {
 struct CountingClock {
     inner: ManualMonotonicClock,
     calls: StdAtomicUsize,
+    sample_gate: Mutex<Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>>,
 }
 
 struct CountingClockTimer {
     clock: Arc<CountingClock>,
     timer: ManualTimer,
+    registered: Option<mpsc::Sender<()>>,
 }
 
 impl MonotonicClock for CountingClock {
@@ -115,6 +117,11 @@ impl MonotonicClock for CountingClock {
 
     fn now(&self) -> MonotonicInstant {
         self.calls.fetch_add(1, StdOrdering::SeqCst);
+        let gate = self.sample_gate.lock().unwrap().take();
+        if let Some((entered, resume)) = gate {
+            entered.send(()).expect("test waits for clock sample");
+            resume.recv().expect("test resumes clock sample");
+        }
         self.inner.now()
     }
 
@@ -129,6 +136,9 @@ impl Timer for CountingClockTimer {
     }
 
     fn at(&self, deadline: MonotonicInstant) -> Result<TimerFuture, TimeError> {
+        if let Some(registered) = &self.registered {
+            let _ = registered.send(());
+        }
         self.timer.at(deadline)
     }
 }
@@ -235,8 +245,38 @@ fn test_async_local_delivers_and_settles_without_a_runtime_dependency() {
 #[test]
 fn test_async_local_settlement_rejects_token_from_distinct_receiver_with_same_id() {
     let config = LocalEventBusConfig::new().queue_capacity(1);
-    let first_spi = Arc::new(AsyncLocalEventBusSpi::new(&config).unwrap());
-    let second_spi = Arc::new(AsyncLocalEventBusSpi::new(&config).unwrap());
+    let first_clock = Arc::new(CountingClock {
+        inner: ManualMonotonicClock::new(),
+        calls: StdAtomicUsize::new(0),
+        sample_gate: Mutex::new(None),
+    });
+    let second_clock = Arc::new(CountingClock {
+        inner: ManualMonotonicClock::new(),
+        calls: StdAtomicUsize::new(0),
+        sample_gate: Mutex::new(None),
+    });
+    let first_spi = Arc::new(
+        AsyncLocalEventBusSpi::with_timer(
+            &config,
+            Arc::new(CountingClockTimer {
+                clock: first_clock.clone(),
+                timer: ManualTimer::from_clock(&first_clock.inner),
+                registered: None,
+            }),
+        )
+        .unwrap(),
+    );
+    let second_spi = Arc::new(
+        AsyncLocalEventBusSpi::with_timer(
+            &config,
+            Arc::new(CountingClockTimer {
+                clock: second_clock.clone(),
+                timer: ManualTimer::from_clock(&second_clock.inner),
+                registered: None,
+            }),
+        )
+        .unwrap(),
+    );
     let mut first = block_on(first_spi.subscribe(spi_request(81, "first", "identity"))).unwrap();
     let mut second = block_on(second_spi.subscribe(spi_request(81, "second", "identity"))).unwrap();
     let send = |spi: &AsyncLocalEventBusSpi, value: u32| {
@@ -261,8 +301,26 @@ fn test_async_local_settlement_rejects_token_from_distinct_receiver_with_same_id
     };
     let old_token = first_message.take_settlement().unwrap();
     let own_token = second_message.take_settlement().unwrap();
+    first_clock.calls.store(0, StdOrdering::SeqCst);
+    second_clock.calls.store(0, StdOrdering::SeqCst);
+    assert_eq!(
+        "invalid_settlement_token",
+        block_on(first.settle(&own_token, DeliveryDisposition::Retry))
+            .unwrap_err()
+            .kind()
+    );
+    assert_eq!(
+        first_clock.calls.load(StdOrdering::SeqCst),
+        0,
+        "foreign same-ID Retry does not sample"
+    );
     block_on(first.settle(&old_token, DeliveryDisposition::Accept)).unwrap();
     block_on(first.settle(&old_token, DeliveryDisposition::Accept)).unwrap();
+    assert_eq!(
+        first_clock.calls.load(StdOrdering::SeqCst),
+        0,
+        "first and duplicate Accept do not sample"
+    );
     assert_eq!(
         "invalid_settlement_token",
         block_on(second.settle(&old_token, DeliveryDisposition::Accept))
@@ -291,8 +349,14 @@ fn test_async_local_settlement_rejects_token_from_distinct_receiver_with_same_id
         matches!(admissions[0].status(), AdmissionStatus::Rejected(_)),
         "foreign settlement must not release capacity"
     );
+    second_clock.calls.store(0, StdOrdering::SeqCst);
     block_on(second.settle(&own_token, DeliveryDisposition::Accept)).unwrap();
     block_on(second.settle(&own_token, DeliveryDisposition::Accept)).unwrap();
+    assert_eq!(
+        second_clock.calls.load(StdOrdering::SeqCst),
+        0,
+        "first and duplicate Accept do not sample"
+    );
     assert_eq!(
         "invalid_settlement_token",
         block_on(second.settle(&own_token, DeliveryDisposition::Reject))
@@ -1165,20 +1229,19 @@ fn test_async_local_settlement_samples_clock_only_for_first_valid_retry() {
     let clock = Arc::new(CountingClock {
         inner: ManualMonotonicClock::new(),
         calls: StdAtomicUsize::new(0),
+        sample_gate: Mutex::new(None),
     });
     let timer: Arc<dyn Timer> = Arc::new(CountingClockTimer {
         clock: clock.clone(),
         timer: ManualTimer::from_clock(&clock.inner),
+        registered: None,
     });
     let config = LocalEventBusConfig::new().max_total_outstanding(1);
     let spi = Arc::new(AsyncLocalEventBusSpi::with_timer(&config, timer).expect("counting timer accepted"));
     let mut receiver = block_on(spi.subscribe(spi_request(705, "retry-clock", "async.local.retry-clock")))
         .expect("subscription created");
-    let bus = AsyncEventBus::from_spi(
-        ProviderId::new("local").expect("provider ID"),
-        spi.clone(),
-    )
-    .expect("provider capabilities valid");
+    let bus = AsyncEventBus::from_spi(ProviderId::new("local").expect("provider ID"), spi.clone())
+        .expect("provider capabilities valid");
     let topic = Topic::<String>::new("async.local.retry-clock").expect("topic");
     let _ = block_on(bus.publish(PublishRequest::new(topic, "retry once".to_owned()).expect("publish request")))
         .expect("event admitted");
@@ -1189,9 +1252,17 @@ fn test_async_local_settlement_samples_clock_only_for_first_valid_retry() {
     let token = message.take_settlement().expect("settlement token");
     clock.calls.store(0, StdOrdering::SeqCst);
     block_on(receiver.settle(&token, DeliveryDisposition::Retry)).expect("retry succeeds");
-    assert_eq!(clock.calls.load(StdOrdering::SeqCst), 1, "first valid retry samples once");
+    assert_eq!(
+        clock.calls.load(StdOrdering::SeqCst),
+        1,
+        "first valid retry samples once"
+    );
     block_on(receiver.settle(&token, DeliveryDisposition::Retry)).expect("duplicate retry is idempotent");
-    assert_eq!(clock.calls.load(StdOrdering::SeqCst), 1, "duplicate retry does not resample");
+    assert_eq!(
+        clock.calls.load(StdOrdering::SeqCst),
+        1,
+        "duplicate retry does not resample"
+    );
     let outcome = block_on(receiver.receive(Duration::ZERO)).expect("retried message is received");
     let ReceiveOutcome::Message(mut retried) = outcome else {
         panic!("expected retried message");
@@ -1199,7 +1270,17 @@ fn test_async_local_settlement_samples_clock_only_for_first_valid_retry() {
     let retried_token = retried.take_settlement().expect("retried token");
     clock.calls.store(0, StdOrdering::SeqCst);
     block_on(receiver.settle(&retried_token, DeliveryDisposition::Accept)).expect("accept succeeds");
-    assert_eq!(clock.calls.load(StdOrdering::SeqCst), 0, "terminal settlement does not sample");
+    assert_eq!(
+        clock.calls.load(StdOrdering::SeqCst),
+        0,
+        "terminal settlement does not sample"
+    );
+    block_on(receiver.settle(&retried_token, DeliveryDisposition::Accept)).expect("duplicate accept succeeds");
+    assert_eq!(
+        clock.calls.load(StdOrdering::SeqCst),
+        0,
+        "duplicate accept does not sample"
+    );
     let topic = Topic::<String>::new("async.local.retry-clock").expect("topic");
     let _ = block_on(bus.publish(PublishRequest::new(topic, "reject once".to_owned()).expect("publish request")))
         .expect("event admitted");
@@ -1212,10 +1293,100 @@ fn test_async_local_settlement_samples_clock_only_for_first_valid_retry() {
     block_on(receiver.settle(&rejected_token, DeliveryDisposition::Reject)).expect("reject succeeds");
     assert_eq!(clock.calls.load(StdOrdering::SeqCst), 0, "first reject does not sample");
     block_on(receiver.settle(&rejected_token, DeliveryDisposition::Reject)).expect("duplicate reject succeeds");
-    assert_eq!(clock.calls.load(StdOrdering::SeqCst), 0, "duplicate reject does not sample");
+    assert_eq!(
+        clock.calls.load(StdOrdering::SeqCst),
+        0,
+        "duplicate reject does not sample"
+    );
     assert!(block_on(receiver.settle(&rejected_token, DeliveryDisposition::Retry)).is_err());
-    assert_eq!(clock.calls.load(StdOrdering::SeqCst), 0, "conflicting disposition does not sample");
+    assert_eq!(
+        clock.calls.load(StdOrdering::SeqCst),
+        0,
+        "conflicting disposition does not sample"
+    );
+    assert!(block_on(receiver.settle(&rejected_token, DeliveryDisposition::Accept)).is_err());
+    assert_eq!(
+        clock.calls.load(StdOrdering::SeqCst),
+        0,
+        "second conflicting disposition does not sample"
+    );
     let _ = block_on(spi.shutdown(ShutdownMode::Immediate)).expect("shutdown succeeds");
+}
+
+#[test]
+fn test_async_local_retry_sampling_revalidates_after_shutdown() {
+    let clock = Arc::new(CountingClock {
+        inner: ManualMonotonicClock::new(),
+        calls: StdAtomicUsize::new(0),
+        sample_gate: Mutex::new(None),
+    });
+    let (timer_registered_tx, timer_registered_rx) = mpsc::channel();
+    let timer: Arc<dyn Timer> = Arc::new(CountingClockTimer {
+        clock: clock.clone(),
+        timer: ManualTimer::from_clock(&clock.inner),
+        registered: Some(timer_registered_tx),
+    });
+    let config = LocalEventBusConfig::new().max_total_outstanding(1);
+    let spi = Arc::new(AsyncLocalEventBusSpi::with_timer(&config, timer).expect("counting timer accepted"));
+    let mut receiver = block_on(spi.subscribe(spi_request(706, "retry-race", "async.local.retry-race")))
+        .expect("subscription created");
+    let wake_receiver = block_on(spi.subscribe(spi_request(707, "wake-race", "async.local.retry-race")))
+        .expect("wake subscription created");
+    let bus = AsyncEventBus::from_spi(ProviderId::new("local").expect("provider ID"), spi.clone())
+        .expect("provider capabilities valid");
+    let topic = Topic::<String>::new("async.local.retry-race").expect("topic");
+    let _ = block_on(bus.publish(PublishRequest::new(topic, "racing retry".to_owned()).expect("publish request")))
+        .expect("event admitted");
+    let ReceiveOutcome::Message(mut message) = block_on(receiver.receive(Duration::ZERO)).expect("receive") else {
+        panic!("expected message");
+    };
+    let token = message.take_settlement().expect("settlement token");
+    let wake_thread = thread::spawn(move || {
+        let mut wake_receiver = wake_receiver;
+        let future = wake_receiver.receive(Duration::from_secs(60));
+        block_on(future)
+    });
+    timer_registered_rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("wake receiver registered its pending timer");
+    clock.calls.store(0, StdOrdering::SeqCst);
+    let (entered_tx, entered_rx) = mpsc::channel();
+    let (resume_tx, resume_rx) = mpsc::channel();
+    *clock.sample_gate.lock().unwrap() = Some((entered_tx, resume_rx));
+    let (settled_tx, settled_rx) = mpsc::channel();
+    let settlement = thread::spawn(move || {
+        let result = block_on(receiver.settle(&token, DeliveryDisposition::Retry));
+        settled_tx
+            .send((result.map_err(|error| error.kind().to_owned()), receiver))
+            .unwrap();
+    });
+    entered_rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("Retry reached blocked clock sample");
+    assert_eq!(clock.calls.load(StdOrdering::SeqCst), 1);
+    let topic = Topic::<String>::new("async.local.retry-race").expect("topic");
+    let full = block_on(bus.publish(PublishRequest::new(topic, "must remain reserved".to_owned()).expect("publish")))
+        .expect("publish returns admission rejection");
+    assert!(matches!(full.admission_outcome(), AdmissionOutcome::NoneAccepted(_)));
+    let shutdown = block_on(spi.shutdown(ShutdownMode::Immediate)).expect("shutdown succeeds during sample");
+    assert_eq!(shutdown, ShutdownOutcome::Complete);
+    resume_tx.send(()).expect("release blocked clock sample");
+    let (settle_result, mut receiver) = settled_rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("settlement completes");
+    assert_eq!(settle_result, Err("invalid_settlement_token".to_owned()),);
+    settlement.join().expect("settlement worker does not panic");
+    assert!(matches!(
+        wake_thread.join().expect("pending receive wakes"),
+        Ok(ReceiveOutcome::Closed)
+    ));
+    assert!(
+        matches!(
+            block_on(receiver.receive(Duration::ZERO)).expect("closed receiver reports outcome"),
+            ReceiveOutcome::Closed,
+        ),
+        "Retry cannot resurrect a delivery after shutdown cleared it",
+    );
 }
 
 #[test]
