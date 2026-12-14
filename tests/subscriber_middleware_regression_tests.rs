@@ -7,10 +7,9 @@
 // =============================================================================
 //! Public subscriber middleware ordering and panic-boundary contracts.
 
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use qubit_event_bus::DeliveryError;
@@ -61,11 +60,11 @@ fn test_sync_chain_preserves_registration_order_and_layer_counts() {
         let handler_count = handler_calls.clone();
         let subscription = bus
             .subscribe(request, move |_| {
-                handler_count.fetch_add(1, Ordering::AcqRel);
+                handler_count.fetch_add(1);
             })
             .unwrap();
         spi.enqueue(support::fake_spi::inbound_message(None));
-        wait_until(|| handler_calls.load(Ordering::Acquire) == 1);
+        wait_until(|| handler_calls.load() == 1);
         assert_eq!(*order.lock().unwrap(), (0..layer_count).collect::<Vec<_>>());
         subscription.cancel().unwrap();
         let _ = bus.shutdown(ShutdownMode::Immediate).unwrap();
@@ -103,13 +102,13 @@ fn test_sync_global_and_typed_middleware_order_and_short_circuit() {
                 .unwrap()
                 .with_options(options),
             move |_| {
-                handler_count.fetch_add(1, Ordering::AcqRel);
+                handler_count.fetch_add(1);
             },
         )
         .unwrap();
     spi.enqueue(support::fake_spi::inbound_message(None));
     wait_until(|| order.lock().unwrap().len() == 4);
-    assert_eq!(handler_calls.load(Ordering::Acquire), 1);
+    assert_eq!(handler_calls.load(), 1);
     assert_eq!(
         *order.lock().unwrap(),
         ["global-before", "typed-before", "typed-after", "global-after"]
@@ -125,7 +124,7 @@ fn test_sync_global_and_typed_middleware_order_and_short_circuit() {
     let short_circuit_count = short_circuits.clone();
     let options = SubscribeOptions::<u32>::builder()
         .interceptor(move |_, _| {
-            short_circuit_count.fetch_add(1, Ordering::AcqRel);
+            short_circuit_count.fetch_add(1);
             Ok(())
         })
         .build();
@@ -135,17 +134,13 @@ fn test_sync_global_and_typed_middleware_order_and_short_circuit() {
                 .unwrap()
                 .with_options(options),
             move |_| {
-                handler_count.fetch_add(1, Ordering::AcqRel);
+                handler_count.fetch_add(1);
             },
         )
         .unwrap();
     spi.enqueue(support::fake_spi::inbound_message(None));
-    wait_until(|| short_circuits.load(Ordering::Acquire) == 1);
-    assert_eq!(
-        handler_calls.load(Ordering::Acquire),
-        0,
-        "short-circuit must skip inner work"
-    );
+    wait_until(|| short_circuits.load() == 1);
+    assert_eq!(handler_calls.load(), 0, "short-circuit must skip inner work");
     subscription.cancel().unwrap();
     let _ = bus.shutdown(ShutdownMode::Immediate).unwrap();
 }
@@ -162,7 +157,7 @@ fn test_sync_middleware_panic_is_reported_and_retry_rebuilds_the_chain() {
         .retry_policy(qubit_retry::RetryPolicy::builder().max_attempts(2).build().unwrap())
         .error_handler(|_, _| FailureDirective::Retry)
         .interceptor(move |delivery, next| {
-            if middleware_count.fetch_add(1, Ordering::AcqRel) == 0 {
+            if middleware_count.fetch_add(1) == 0 {
                 panic!("first middleware attempt");
             }
             next(delivery)
@@ -174,14 +169,14 @@ fn test_sync_middleware_panic_is_reported_and_retry_rebuilds_the_chain() {
                 .unwrap()
                 .with_options(options),
             move |_| {
-                handler_count.fetch_add(1, Ordering::AcqRel);
+                handler_count.fetch_add(1);
             },
         )
         .unwrap();
     spi.enqueue(support::fake_spi::inbound_message(None));
-    wait_until(|| handler_calls.load(Ordering::Acquire) == 1);
+    wait_until(|| handler_calls.load() == 1);
     assert_eq!(
-        middleware_calls.load(Ordering::Acquire),
+        middleware_calls.load(),
         2,
         "each retry should rebuild the middleware invocation"
     );
@@ -201,7 +196,7 @@ fn test_handler_failure_retries_through_the_middleware_chain() {
         .retry_policy(qubit_retry::RetryPolicy::builder().max_attempts(2).build().unwrap())
         .error_handler(|_, _| FailureDirective::Retry)
         .interceptor(move |delivery, next| {
-            middleware_count.fetch_add(1, Ordering::AcqRel);
+            middleware_count.fetch_add(1);
             next(delivery)
         })
         .build();
@@ -211,7 +206,7 @@ fn test_handler_failure_retries_through_the_middleware_chain() {
                 .unwrap()
                 .with_options(options),
             move |_| {
-                if handler_count.fetch_add(1, Ordering::AcqRel) == 0 {
+                if handler_count.fetch_add(1) == 0 {
                     Err(DeliveryError::Handler {
                         source: Box::new(std::io::Error::other("retry handler once")),
                     })
@@ -222,8 +217,8 @@ fn test_handler_failure_retries_through_the_middleware_chain() {
         )
         .unwrap();
     spi.enqueue(support::fake_spi::inbound_message(None));
-    wait_until(|| handler_calls.load(Ordering::Acquire) == 2);
-    assert_eq!(middleware_calls.load(Ordering::Acquire), 2);
+    wait_until(|| handler_calls.load() == 2);
+    assert_eq!(middleware_calls.load(), 2);
     subscription.cancel().unwrap();
     let _ = bus.shutdown(ShutdownMode::Immediate).unwrap();
 }
@@ -255,7 +250,7 @@ fn test_async_chain_preserves_registration_order_and_layer_counts() {
             support::manual_async::block_on(subscription.run(move |_| {
                 let handler_count = handler_count.clone();
                 async move {
-                    handler_count.fetch_add(1, Ordering::AcqRel);
+                    handler_count.fetch_add(1);
                     Ok(())
                 }
             }))
@@ -264,7 +259,7 @@ fn test_async_chain_preserves_registration_order_and_layer_counts() {
             qubit_event_bus::model::PublishRequest::new(Topic::<u32>::new("test.topic").unwrap(), 42).unwrap(),
         ))
         .unwrap();
-        wait_until(|| handler_calls.load(Ordering::Acquire) == 1);
+        wait_until(|| handler_calls.load() == 1);
         assert_eq!(*order.lock().unwrap(), (0..layer_count).collect::<Vec<_>>());
         let _ = support::manual_async::block_on(bus.shutdown(ShutdownMode::Immediate)).unwrap();
         runner.join().unwrap().unwrap();
@@ -290,7 +285,7 @@ fn test_async_middleware_construction_and_poll_panics_are_isolated() {
         let failed_by_error_handler = failed.clone();
         let options = SubscribeOptions::<u32>::builder()
             .error_handler(move |_, _| {
-                failed_by_error_handler.fetch_add(1, Ordering::AcqRel);
+                failed_by_error_handler.fetch_add(1);
                 FailureDirective::Discard
             })
             .build();
@@ -308,7 +303,7 @@ fn test_async_middleware_construction_and_poll_panics_are_isolated() {
             qubit_event_bus::model::PublishRequest::new(Topic::<u32>::new("test.topic").unwrap(), 42).unwrap(),
         ))
         .unwrap();
-        wait_until(|| failed.load(Ordering::Acquire) > 0);
+        wait_until(|| failed.load() > 0);
         let _ = support::manual_async::block_on(bus.shutdown(ShutdownMode::Immediate)).unwrap();
         runner.join().unwrap().unwrap();
     }

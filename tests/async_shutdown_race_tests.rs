@@ -7,14 +7,13 @@
 // =============================================================================
 //! Regression tests for asynchronous shutdown leader races.
 
+use qubit_atomic::atomic::primitive::AtomicBool;
 use std::future::Future;
 use std::future::poll_fn;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::Condvar;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::Ordering;
 use std::task::Context;
 use std::task::Poll;
 use std::task::Wake;
@@ -92,11 +91,11 @@ impl FakeAsyncEventBusSpi {
     }
 
     fn pause_shutdown(&self) {
-        self.shutdown_paused.store(true, Ordering::Release);
+        self.shutdown_paused.store(true);
     }
 
     fn release_shutdown(&self) {
-        self.shutdown_paused.store(false, Ordering::Release);
+        self.shutdown_paused.store(false);
         for waker in self.shutdown_wakers.lock().expect("shutdown wakers lock").drain(..) {
             waker.wake();
         }
@@ -139,7 +138,7 @@ impl AsyncEventBusSpi for FakeAsyncEventBusSpi {
         let wakers = &self.shutdown_wakers;
         Box::pin(async move {
             poll_fn(|cx| {
-                if !paused.load(Ordering::Acquire) {
+                if !paused.load() {
                     return Poll::Ready(());
                 }
                 let mut waiters = wakers.lock().expect("shutdown wakers lock");
@@ -259,10 +258,10 @@ impl Timer for ControlledTimer {
     }
 
     fn at(&self, deadline: MonotonicInstant) -> Result<TimerFuture, TimeError> {
-        if self.pause_next.swap(false, Ordering::AcqRel) {
+        if self.pause_next.swap(false) {
             self.gate.pause();
         }
-        if self.fail_after_gate.swap(false, Ordering::AcqRel) {
+        if self.fail_after_gate.swap(false) {
             return Err(TimeError::TimerUnavailable {
                 source: qubit_clock::TimerUnavailableError::BackendUnavailable {
                     backend: "controlled",

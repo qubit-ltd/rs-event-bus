@@ -8,13 +8,12 @@
 //! Regression tests for conservative publication evidence across retries.
 mod support;
 
+use qubit_atomic::atomic::primitive::AtomicBool;
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::error::Error;
 use std::io::Error as IoError;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::sync::mpsc::channel;
 use std::time::Duration;
 
@@ -518,7 +517,7 @@ impl DeadLetterSpi {
     }
     /// Records a DLQ attempt whose response is lost after possible admission.
     fn lost_response(&self) -> SpiError {
-        self.attempts.fetch_add(1, Ordering::SeqCst);
+        self.attempts.seq_cst().fetch_add(1);
         SpiError::Publish {
             provider_id: "dead-letter".into(),
             resource: None,
@@ -626,7 +625,7 @@ fn test_sync_uncertain_dlq_stops_without_settling_source_or_blind_retry() {
     let _ = bus.publish(PublishRequest::new(Topic::new("test.topic").expect("test_sync_uncertain_dlq_stops_without_settling_source_or_blind_retry: test topic name must be valid"), 42_u32).expect("test_sync_uncertain_dlq_stops_without_settling_source_or_blind_retry: publish request must accept the valid topic"))
         .expect("test_sync_uncertain_dlq_stops_without_settling_source_or_blind_retry: publication should produce the expected receipt");
     rx.recv_timeout(Duration::from_secs(2)).expect("test_sync_uncertain_dlq_stops_without_settling_source_or_blind_retry: expected delivery signal must arrive before timeout");
-    assert_eq!(spi.attempts.load(Ordering::SeqCst), 1);
+    assert_eq!(spi.attempts.load_seq_cst(), 1);
     assert!(!spi.sync.operation_log().contains(&"settle"));
     subscription.cancel().expect("test_sync_uncertain_dlq_stops_without_settling_source_or_blind_retry: source subscription cancellation must succeed");
     let _ = bus.shutdown(ShutdownMode::Immediate).expect(
@@ -660,7 +659,7 @@ fn test_async_uncertain_dlq_stops_without_settling_source_or_blind_retry() {
             .await
             .unwrap_err();
         assert!(matches!(failure, ReceiveError::DeadLetterForwardFailed { .. }));
-        assert_eq!(spi.attempts.load(Ordering::SeqCst), 1);
+        assert_eq!(spi.attempts.load_seq_cst(), 1);
         assert!(spi.asynchronous.settlement_dispositions().is_empty());
         let _ = bus.shutdown(ShutdownMode::Immediate).await.expect(
             "test_async_uncertain_dlq_stops_without_settling_source_or_blind_retry: event bus shutdown must complete",
@@ -1007,7 +1006,7 @@ impl MonotonicClock for AckRegressionTimer {
         self.early.domain()
     }
     fn now(&self) -> MonotonicInstant {
-        if self.acknowledged.load(Ordering::Acquire) {
+        if self.acknowledged.load() {
             self.early
         } else {
             MonotonicClock::now(self.manual.as_ref())
@@ -1040,7 +1039,7 @@ impl AsyncEventBusSpi for AckFailureSpi {
     }
     fn publish<'a>(&'a self, _: OutboundMessage) -> SpiFuture<'a, Result<PublishAcknowledgement, SpiError>> {
         Box::pin(async move {
-            let first = self.calls.fetch_add(1, Ordering::SeqCst) == 0;
+            let first = self.calls.seq_cst().fetch_add(1) == 0;
             if first && self.rejects_first {
                 return Err(SpiError::Publish {
                     provider_id: "ack-clock".into(),
@@ -1051,7 +1050,7 @@ impl AsyncEventBusSpi for AckFailureSpi {
                     source: Box::new(IoError::other("known rejection")),
                 });
             }
-            self.clock.acknowledged.store(true, Ordering::Release);
+            self.clock.acknowledged.store(true);
             if self.sent_unconfirmed {
                 Ok(PublishAcknowledgement::SentUnconfirmed)
             } else if self.no_destinations {
@@ -1130,7 +1129,7 @@ fn assert_ack_followed_by_clock_failure_effect(rejects_first: bool, no_destinati
             .expect("assert_ack_followed_by_clock_failure_effect: observed mutex must not be poisoned"),
         Some((id, expected_effect))
     );
-    assert_eq!(spi.calls.load(Ordering::SeqCst), if rejects_first { 2 } else { 1 });
+    assert_eq!(spi.calls.load_seq_cst(), if rejects_first { 2 } else { 1 });
 }
 #[test]
 fn test_first_ack_followed_by_clock_failure_is_not_misclassified_as_rejection() {
@@ -1169,7 +1168,7 @@ fn test_sent_unconfirmed_ack_then_clock_failure_keeps_possible_admission_evidenc
     let failure = support::manual_async::block_on(bus.publish(request)).unwrap_err();
     assert_eq!(PublishEffect::MayHaveBeenAccepted, failure.effect());
     assert_eq!(Some(PublishEffect::MayHaveBeenAccepted), *observed.lock().unwrap());
-    assert_eq!(1, spi.calls.load(Ordering::SeqCst));
+    assert_eq!(1, spi.calls.load_seq_cst());
 }
 
 /// Counts real codec encoding calls across the complete publication.
@@ -1185,7 +1184,7 @@ impl EventCodec<String> for CountingTextCodec {
         None
     }
     fn encode(&self, value: &String) -> Result<Arc<[u8]>, CodecError> {
-        self.encodes.fetch_add(1, Ordering::SeqCst);
+        self.encodes.seq_cst().fetch_add(1);
         Ok(Arc::from(value.as_bytes()))
     }
     fn decode(&self, payload: &EncodedPayload) -> Result<String, CodecError> {
@@ -1221,7 +1220,7 @@ fn assert_unknown_then_admissions(asynchronous: bool, statuses: Vec<AdmissionSta
     let global = global_calls.clone();
     let error_count = errors.clone();
     let config = EventBusFacadeConfig::new().publisher_interceptor(move |_| {
-        global.fetch_add(1, Ordering::SeqCst);
+        global.seq_cst().fetch_add(1);
         Ok(true)
     });
     let topic = Topic::new("unknown.admissions")
@@ -1237,11 +1236,11 @@ fn assert_unknown_then_admissions(asynchronous: bool, statuses: Vec<AdmissionSta
         .retry_policy(RetryPolicy::builder().max_attempts(2).build().expect("retry policy"))
         .retry_rule(|_: &AttemptFailure<PublishAttemptError>, _: &RetryContext| RetryDecision::Retry)
         .interceptor(move |envelope| {
-            typed.fetch_add(1, Ordering::SeqCst);
+            typed.seq_cst().fetch_add(1);
             Ok(Some(envelope))
         })
         .error_handler(move |_, _| {
-            error_count.fetch_add(1, Ordering::SeqCst);
+            error_count.seq_cst().fetch_add(1);
         })
         .build()
         .expect("publish request");
@@ -1259,10 +1258,10 @@ fn assert_unknown_then_admissions(asynchronous: bool, statuses: Vec<AdmissionSta
     assert_eq!(receipt.input_event_id(), &id);
     assert_eq!(receipt.dispatched_event_id(), Some(&id));
     assert_eq!(receipt.acknowledgement(), &acknowledgement);
-    assert_eq!(encodes.load(Ordering::SeqCst), 1);
-    assert_eq!(typed_calls.load(Ordering::SeqCst), 1);
-    assert_eq!(global_calls.load(Ordering::SeqCst), 1);
-    assert_eq!(errors.load(Ordering::SeqCst), 0);
+    assert_eq!(encodes.load_seq_cst(), 1);
+    assert_eq!(typed_calls.load_seq_cst(), 1);
+    assert_eq!(global_calls.load_seq_cst(), 1);
+    assert_eq!(errors.load_seq_cst(), 0);
     let calls = spi.calls.lock().expect("provider attempts");
     assert_eq!(calls.len(), 2);
     assert_eq!(calls[0].id(), &id);
@@ -1361,7 +1360,7 @@ fn test_unpolled_async_publish_defers_interceptors_and_codec() {
         ProviderId::new("scripted").expect("provider"),
         spi.clone(),
         EventBusFacadeConfig::new().publisher_interceptor(move |_| {
-            global.fetch_add(1, Ordering::SeqCst);
+            global.seq_cst().fetch_add(1);
             Ok(true)
         }),
     )
@@ -1376,14 +1375,14 @@ fn test_unpolled_async_publish_defers_interceptors_and_codec() {
         .topic(topic)
         .payload("unpolled".to_owned())
         .interceptor(move |envelope| {
-            typed.fetch_add(1, Ordering::SeqCst);
+            typed.seq_cst().fetch_add(1);
             Ok(Some(envelope))
         })
         .build()
         .expect("request");
     drop(bus.publish(request));
-    assert_eq!(typed_calls.load(Ordering::SeqCst), 0);
-    assert_eq!(global_calls.load(Ordering::SeqCst), 0);
-    assert_eq!(encodes.load(Ordering::SeqCst), 0);
+    assert_eq!(typed_calls.load_seq_cst(), 0);
+    assert_eq!(global_calls.load_seq_cst(), 0);
+    assert_eq!(encodes.load_seq_cst(), 0);
     assert!(spi.calls.lock().expect("provider attempts").is_empty());
 }

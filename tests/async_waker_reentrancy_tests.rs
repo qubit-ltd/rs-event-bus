@@ -9,13 +9,12 @@
 
 mod support;
 
+use qubit_atomic::atomic::primitive::AtomicBool;
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::env::var;
 use std::future::Future;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::task::Context;
 use std::task::Poll;
 use std::task::RawWaker;
@@ -62,7 +61,7 @@ struct SwitchingTimer {
 
 impl Timer for SwitchingTimer {
     fn clock(&self) -> &dyn MonotonicClock {
-        if self.switched.load(Ordering::SeqCst) {
+        if self.switched.load_seq_cst() {
             &self.foreign
         } else {
             &self.normal
@@ -85,7 +84,7 @@ impl Wake for MetricsWake {
     }
 
     fn wake_by_ref(self: &Arc<Self>) {
-        let calls = self.calls.fetch_add(1, Ordering::SeqCst) + 1;
+        let calls = self.calls.seq_cst().fetch_add(1) + 1;
         eprintln!("A: stop waker callback reached before delivery_metrics reentry (calls={calls})");
         let _ = self.subscription.delivery_metrics();
     }
@@ -123,10 +122,10 @@ fn reentrant_delivery_metrics_during_receive_failure_is_nonterminal() {
     );
     // The support poller has its own waker, so poll again with the reentrant one.
     assert!(runner.as_mut().poll(&mut Context::from_waker(&waker)).is_pending());
-    timer.switched.store(true, Ordering::SeqCst);
+    timer.switched.store_seq_cst(true);
     fake.fail_next_receive();
     assert!(
-        wake.calls.load(Ordering::SeqCst) > 0,
+        wake.calls.load_seq_cst() > 0,
         "receive failure wakes the waiter, whose callback can safely read metrics"
     );
     assert!(matches!(poll_once(runner.as_mut()), Poll::Ready(Err(_))));
@@ -155,11 +154,11 @@ impl Wake for PublishOnDrop {
 
 impl Drop for PublishOnDrop {
     fn drop(&mut self) {
-        let drops = self.drops.fetch_add(1, Ordering::SeqCst) + 1;
+        let drops = self.drops.seq_cst().fetch_add(1) + 1;
         if let Some(message) = self.message.take() {
             eprintln!("B: final old Waker drop reached before same-SPI publish (drops={drops})");
             let _ = block_on(self.spi.publish(message));
-            let publishes = self.publishes.fetch_add(1, Ordering::SeqCst) + 1;
+            let publishes = self.publishes.seq_cst().fetch_add(1) + 1;
             eprintln!("B: reentrant publish returned (calls={publishes})");
         }
     }
@@ -195,15 +194,11 @@ fn old_waker_drop_reenters_same_spi_publish() {
         Poll::Ready(Ok(ReceiveOutcome::Message(_)))
     ));
     assert_eq!(
-        drops.load(Ordering::SeqCst),
+        drops.load_seq_cst(),
         1,
         "old registration released its final waker reference"
     );
-    assert_eq!(
-        publishes.load(Ordering::SeqCst),
-        1,
-        "Drop callback completed same-SPI publish"
-    );
+    assert_eq!(publishes.load_seq_cst(), 1, "Drop callback completed same-SPI publish");
 }
 
 #[derive(Default)]
@@ -215,7 +210,7 @@ impl Wake for CountWake {
     }
 
     fn wake_by_ref(self: &Arc<Self>) {
-        self.0.fetch_add(1, Ordering::SeqCst);
+        self.0.seq_cst().fetch_add(1);
     }
 }
 
@@ -280,7 +275,7 @@ impl Wake for RunOnDrop {
 
 impl Drop for RunOnDrop {
     fn drop(&mut self) {
-        self.drops.fetch_add(1, Ordering::SeqCst);
+        self.drops.seq_cst().fetch_add(1);
         if let Some(callback) = self.callback.lock().expect("callback lock").take() {
             callback();
         }
@@ -351,7 +346,7 @@ fn session_lease_drop_reentry() {
             .poll(&mut Context::from_waker(Waker::noop()))
             .is_pending()
     );
-    assert_eq!(drops.load(Ordering::SeqCst), 1, "retired waker was dropped once");
+    assert_eq!(drops.load_seq_cst(), 1, "retired waker was dropped once");
     drop(waiting);
     drop(active);
 }
@@ -371,28 +366,21 @@ fn session_lease_waiter_cancellation_and_return() {
             .is_pending()
     );
     drop(cancelled);
-    cancelled_wake.0.store(0, Ordering::SeqCst);
+    cancelled_wake.0.store_seq_cst(0);
 
     let wake = Arc::new(CountWake::default());
     let waker = Waker::from(wake.clone());
     let mut waiting = Box::pin(subscription.run(|_| async { Ok(()) }));
     assert!(waiting.as_mut().poll(&mut Context::from_waker(&waker)).is_pending());
     drop(active);
-    assert!(
-        wake.0.load(Ordering::SeqCst) > 0,
-        "returning the lease wakes its waiter"
-    );
+    assert!(wake.0.load_seq_cst() > 0, "returning the lease wakes its waiter");
     assert!(waiting.as_mut().poll(&mut Context::from_waker(&waker)).is_pending());
     assert_eq!(
         subscription.run_state(),
         AsyncSubscriptionRunState::Running,
         "the woken waiter acquires the session before waiting for receive"
     );
-    assert_eq!(
-        cancelled_wake.0.load(Ordering::SeqCst),
-        0,
-        "cancelled waiter is not woken"
-    );
+    assert_eq!(cancelled_wake.0.load_seq_cst(), 0, "cancelled waiter is not woken");
     drop(waiting);
 }
 
@@ -431,7 +419,7 @@ fn graceful_shutdown_registers_before_last_settlement() {
     let (waker, _probe) = raw_waker_settling_on_clone(move || {
         let mut receiver = callback_receiver.lock().expect("receiver lock");
         block_on(receiver.settle(&token, DeliveryDisposition::Accept)).expect("settle last delivery");
-        callback_settled.store(true, Ordering::SeqCst);
+        callback_settled.store_seq_cst(true);
     });
     let mut shutdown = spi.shutdown(qubit_event_bus::spi::ShutdownMode::Graceful { timeout: Duration::MAX });
     assert!(
@@ -442,7 +430,7 @@ fn graceful_shutdown_registers_before_last_settlement() {
         "poll must observe the settlement performed by waker clone"
     );
     assert!(
-        settled.load(Ordering::SeqCst),
+        settled.load_seq_cst(),
         "clone settled the in-flight delivery exactly during poll"
     );
 }
@@ -455,7 +443,7 @@ fn graceful_shutdown_last_settlement_wakes_pending_waiter() {
     assert!(shutdown.as_mut().poll(&mut Context::from_waker(&waker)).is_pending());
     block_on(receiver.settle(&token, DeliveryDisposition::Accept)).expect("settle last delivery");
     assert!(
-        wake.0.load(Ordering::SeqCst) > 0,
+        wake.0.load_seq_cst() > 0,
         "settlement wakes the registered shutdown task"
     );
     assert!(
@@ -499,14 +487,10 @@ fn graceful_shutdown_old_waker_drop_reenters_publish() {
     );
     assert_eq!(
         1,
-        drops.load(Ordering::SeqCst),
+        drops.load_seq_cst(),
         "retired registration drops its final old waker"
     );
-    assert_eq!(
-        1,
-        publishes.load(Ordering::SeqCst),
-        "Drop callback's same-SPI publish returns"
-    );
+    assert_eq!(1, publishes.load_seq_cst(), "Drop callback's same-SPI publish returns");
 }
 
 fn test_local_waiter_interleavings() {
@@ -539,10 +523,7 @@ fn test_local_waiter_interleavings() {
     let mut receive = receiver.receive(Duration::MAX);
     assert!(receive.as_mut().poll(&mut Context::from_waker(&waker)).is_pending());
     let _ = block_on(spi.publish(message())).expect("publish after registration");
-    assert!(
-        wake.0.load(Ordering::SeqCst) > 0,
-        "registered waiter is woken by publish"
-    );
+    assert!(wake.0.load_seq_cst() > 0, "registered waiter is woken by publish");
     assert!(matches!(
         receive.as_mut().poll(&mut Context::from_waker(&waker)),
         Poll::Ready(Ok(ReceiveOutcome::Message(_)))
@@ -570,8 +551,8 @@ fn test_local_waiter_interleavings() {
             .is_pending()
     );
     let _ = block_on(spi.publish(message())).expect("publish after waker replacement");
-    assert_eq!(first_wake.0.load(Ordering::SeqCst), 0, "replaced waiter is not woken");
-    assert!(second_wake.0.load(Ordering::SeqCst) > 0, "current waiter is woken");
+    assert_eq!(first_wake.0.load_seq_cst(), 0, "replaced waiter is not woken");
+    assert!(second_wake.0.load_seq_cst() > 0, "current waiter is woken");
     assert!(matches!(
         receive.as_mut().poll(&mut Context::from_waker(&second_waker)),
         Poll::Ready(Ok(ReceiveOutcome::Message(_)))
@@ -586,9 +567,9 @@ fn test_local_waiter_interleavings() {
     let mut receive = receiver.receive(Duration::MAX);
     assert!(receive.as_mut().poll(&mut Context::from_waker(&waker)).is_pending());
     drop(receive);
-    wake.0.store(0, Ordering::SeqCst);
+    wake.0.store_seq_cst(0);
     let _ = block_on(spi.publish(message())).expect("publish after cancellation");
-    assert_eq!(wake.0.load(Ordering::SeqCst), 0, "cancelled waiter is removed");
+    assert_eq!(wake.0.load_seq_cst(), 0, "cancelled waiter is removed");
     drop(receiver);
 
     let spi = Arc::new(AsyncLocalEventBusSpi::new(&LocalEventBusConfig::default()).expect("local SPI"));
@@ -598,7 +579,7 @@ fn test_local_waiter_interleavings() {
     let mut receive = receiver.receive(Duration::MAX);
     assert!(receive.as_mut().poll(&mut Context::from_waker(&waker)).is_pending());
     let _ = block_on(spi.shutdown(qubit_event_bus::spi::ShutdownMode::Immediate)).expect("shutdown");
-    assert!(wake.0.load(Ordering::SeqCst) > 0, "shutdown wakes the pending receive");
+    assert!(wake.0.load_seq_cst() > 0, "shutdown wakes the pending receive");
     assert!(matches!(
         receive.as_mut().poll(&mut Context::from_waker(&waker)),
         Poll::Ready(Ok(ReceiveOutcome::Closed))

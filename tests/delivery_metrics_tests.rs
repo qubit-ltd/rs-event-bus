@@ -10,6 +10,8 @@
 
 mod support;
 
+use qubit_atomic::atomic::primitive::AtomicBool;
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::future::Future;
 use std::future::poll_fn;
 use std::num::NonZeroU32;
@@ -17,9 +19,6 @@ use std::num::NonZeroUsize;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 use std::task::Context;
 use std::task::Poll;
@@ -168,7 +167,7 @@ impl AsyncEventSubscriptionSpi for GatedAsyncReceiver {
         let released = self.released.clone();
         Box::pin(async move {
             poll_fn(|_| {
-                if released.load(Ordering::Acquire) {
+                if released.load() {
                     Poll::Ready(())
                 } else {
                     Poll::Pending
@@ -225,7 +224,7 @@ fn test_async_delivery_metrics_gated_phases_and_final_counters() {
     let mut run = Box::pin(subscription.run(move |_| {
         let gate = gate.clone();
         poll_fn(move |_| {
-            if gate.load(Ordering::Acquire) {
+            if gate.load() {
                 Poll::Ready(Ok(()))
             } else {
                 Poll::Pending
@@ -242,7 +241,7 @@ fn test_async_delivery_metrics_gated_phases_and_final_counters() {
     assert_phases(bus.delivery_metrics(), 0, 1, 1, 0);
     clock.advance(Duration::from_nanos(7)).unwrap();
     assert_eq!(bus.delivery_metrics().oldest_owned_age, Some(Duration::from_nanos(7)));
-    handler.store(true, Ordering::Release);
+    handler.store(true);
     assert!(poll_once(run.as_mut()).is_pending());
     let snapshot = bus.delivery_metrics();
     assert_phases(snapshot, 0, 1, 0, 1);
@@ -251,7 +250,7 @@ fn test_async_delivery_metrics_gated_phases_and_final_counters() {
     assert_eq!(snapshot.settlement_attempts, 1);
     assert_eq!(snapshot.settlement_duration_count, 0);
     clock.advance(Duration::from_nanos(11)).unwrap();
-    settled.store(true, Ordering::Release);
+    settled.store(true);
     for _ in 0..8 {
         assert!(poll_once(run.as_mut()).is_pending());
     }
@@ -283,7 +282,7 @@ impl Future for HandlerDurationProbe {
 
     fn poll(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Self::Output> {
         self.clock.advance(Duration::from_nanos(7)).unwrap();
-        self.advanced_nanos.fetch_add(7, Ordering::SeqCst);
+        self.advanced_nanos.seq_cst().fetch_add(7);
         if self.return_error {
             Poll::Ready(Err(DeliveryError::Handler {
                 source: Box::new(std::io::Error::other("probe failure")),
@@ -297,8 +296,8 @@ impl Future for HandlerDurationProbe {
 impl Drop for HandlerDurationProbe {
     fn drop(&mut self) {
         self.clock.advance(Duration::from_nanos(11)).unwrap();
-        self.advanced_nanos.fetch_add(11, Ordering::SeqCst);
-        self.drops.store(true, Ordering::Release);
+        self.advanced_nanos.seq_cst().fetch_add(11);
+        self.drops.store(true);
     }
 }
 
@@ -333,7 +332,7 @@ fn test_async_handler_duration_boundary_paused_run_includes_suspension() {
     let mut paused = Box::pin(subscription.run(move |_| {
         let ready = handler_ready.clone();
         poll_fn(move |_| {
-            if ready.load(Ordering::Acquire) {
+            if ready.load() {
                 Poll::Ready(Ok(()))
             } else {
                 Poll::Pending
@@ -356,12 +355,12 @@ fn test_async_handler_duration_boundary_paused_run_includes_suspension() {
     clock.advance(Duration::from_nanos(7)).unwrap();
     assert_eq!(bus.delivery_metrics().handler_duration_count, 0);
     clock.advance(Duration::from_nanos(5)).unwrap();
-    ready.store(true, Ordering::Release);
+    ready.store(true);
     let handler_ready = ready.clone();
     let mut resumed = Box::pin(subscription.run(move |_| {
         let ready = handler_ready.clone();
         poll_fn(move |_| {
-            if ready.load(Ordering::Acquire) {
+            if ready.load() {
                 Poll::Ready(Ok(()))
             } else {
                 Poll::Pending
@@ -410,12 +409,12 @@ fn assert_ready_handler_duration_boundary(return_error: bool) {
     }));
     for _ in 0..8 {
         assert!(poll_once(run.as_mut()).is_pending());
-        if drops.load(Ordering::Acquire) {
+        if drops.load() {
             break;
         }
     }
-    assert!(drops.load(Ordering::Acquire), "ready handler future is destroyed");
-    assert_eq!(advanced_nanos.load(Ordering::SeqCst), 18);
+    assert!(drops.load(), "ready handler future is destroyed");
+    assert_eq!(advanced_nanos.load_seq_cst(), 18);
     let metrics = bus.delivery_metrics();
     assert_eq!(metrics.handler_duration_count, 1);
     assert_eq!(metrics.handler_duration_total_nanos, 7);
@@ -554,7 +553,7 @@ fn test_async_delivery_metrics_decode_failure_does_not_sample_handler() {
     assert_eq!(snapshot.settling, 1);
     assert_eq!(snapshot.handler_duration_count, 0);
     assert_eq!(snapshot.settlement_attempts, 1);
-    settled.store(true, Ordering::Release);
+    settled.store(true);
     for _ in 0..4 {
         assert!(poll_once(run.as_mut()).is_pending());
     }

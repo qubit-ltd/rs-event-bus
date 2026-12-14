@@ -343,24 +343,24 @@ fn test_paused_runner_keeps_terminal_diagnostic_until_finalization() {
             subscription.id(),
             "source-token",
         ))));
-        let started = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let started = Arc::new(qubit_atomic::atomic::primitive::AtomicBool::new(false));
         let started_handler = started.clone();
         let mut first_run = Box::pin(subscription.run(move |_| {
             let started = started_handler.clone();
             async move {
-                started.store(true, std::sync::atomic::Ordering::Release);
+                started.store(true);
                 Err(DeliveryError::Handler {
                     source: Box::new(IoError::other("handler failed")),
                 })
             }
         }));
         let deadline = std::time::Instant::now() + Duration::from_secs(2);
-        while !started.load(std::sync::atomic::Ordering::Acquire) && std::time::Instant::now() < deadline {
+        while !started.load() && std::time::Instant::now() < deadline {
             let result = support::manual_async::poll_once(first_run.as_mut());
             assert!(result.is_pending(), "paused session keeps its runner alive");
             std::thread::yield_now();
         }
-        assert!(started.load(std::sync::atomic::Ordering::Acquire));
+        assert!(started.load());
         drop(first_run);
         drop(subscription);
         assert_one_failure(&failures, "event-test", 1);
@@ -459,7 +459,7 @@ fn test_receive_failure_finalizes_all_completed_handler_failures_once() {
 fn test_resume_diagnostics_reject_reentrant_shutdown() {
     for shutdown_takeover in [false, true] {
         let spi = Arc::new(support::fake_spi::FakeAsyncEventBusSpi::new());
-        let source_drops = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let source_drops = Arc::new(qubit_atomic::atomic::primitive::AtomicUsize::new(0));
         let bus = AsyncEventBus::from_spi(ProviderId::new("resume-diagnostic-reentry").unwrap(), spi.clone()).unwrap();
         let observed = Arc::new(std::sync::Mutex::new(Vec::new()));
         let observed_diagnostics = observed.clone();
@@ -565,7 +565,7 @@ fn test_resume_diagnostics_reject_reentrant_shutdown() {
                 spi.settlement_dispositions().is_empty(),
                 "the source delivery remains unsettled"
             );
-            assert_eq!(source_drops.load(std::sync::atomic::Ordering::Acquire), 1);
+            assert_eq!(source_drops.load(), 1);
             assert_eq!(spi.close_call_count(), 1, "receiver close completes exactly once");
             let operations = spi.operation_log();
             let close_index = operations
@@ -653,9 +653,9 @@ fn test_cancelled_successful_delivery_does_not_report_handler_failure() {
     let spi = Arc::new(support::fake_spi::FakeAsyncEventBusSpi::new());
     let bus = AsyncEventBus::from_spi(ProviderId::new("fake").unwrap(), spi.clone()).unwrap();
     let (failures, _observer) = collect_failures(&bus);
-    let started = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let started = Arc::new(qubit_atomic::atomic::primitive::AtomicBool::new(false));
     let started_handler = started.clone();
-    let complete = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let complete = Arc::new(qubit_atomic::atomic::primitive::AtomicBool::new(false));
     let complete_handler = complete.clone();
     support::manual_async::block_on(async {
         let subscription = bus
@@ -667,9 +667,9 @@ fn test_cancelled_successful_delivery_does_not_report_handler_failure() {
             let started = started_handler.clone();
             let complete = complete_handler.clone();
             async move {
-                started.store(true, std::sync::atomic::Ordering::Release);
+                started.store(true);
                 std::future::poll_fn(|context| {
-                    if complete.load(std::sync::atomic::Ordering::Acquire) {
+                    if complete.load() {
                         std::task::Poll::Ready(Ok(()))
                     } else {
                         context.waker().wake_by_ref();
@@ -680,13 +680,13 @@ fn test_cancelled_successful_delivery_does_not_report_handler_failure() {
             }
         }));
         let deadline = std::time::Instant::now() + Duration::from_secs(2);
-        while !started.load(std::sync::atomic::Ordering::Acquire) && std::time::Instant::now() < deadline {
+        while !started.load() && std::time::Instant::now() < deadline {
             assert!(support::manual_async::poll_once(run.as_mut()).is_pending());
             std::thread::yield_now();
         }
-        assert!(started.load(std::sync::atomic::Ordering::Acquire));
+        assert!(started.load());
         drop(run);
-        complete.store(true, std::sync::atomic::Ordering::Release);
+        complete.store(true);
         let _ = bus
             .shutdown(qubit_event_bus::spi::ShutdownMode::Immediate)
             .await

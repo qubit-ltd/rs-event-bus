@@ -7,10 +7,9 @@
 // =============================================================================
 //! Notification worker completion contracts observed through its public API.
 
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 
 use qubit_event_bus::EventBus;
 use qubit_event_bus::NotificationPublisher;
@@ -27,7 +26,7 @@ fn test_close_waits_for_accepted_work_and_reports_observer_panics_separately() {
         Topic::<String>::new_static("completion.guard"),
         NonZeroUsize::new(2).expect("capacity should be nonzero"),
         move |_| {
-            observer_calls.fetch_add(1, Ordering::SeqCst);
+            observer_calls.seq_cst().fetch_add(1);
             panic!("observer panic is contained by the worker");
         },
     )
@@ -37,7 +36,7 @@ fn test_close_waits_for_accepted_work_and_reports_observer_panics_separately() {
     publisher.try_publish("second".to_owned()).expect("second item queues");
     publisher.close().expect("close should observe worker completion");
 
-    assert_eq!(2, observed.load(Ordering::SeqCst));
+    assert_eq!(2, observed.load_seq_cst());
     assert_eq!(2, publisher.stats().observer_panicked());
     assert_eq!(0, publisher.stats().worker_panicked());
     assert_eq!(2, publisher.stats().published());

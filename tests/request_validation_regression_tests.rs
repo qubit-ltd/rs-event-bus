@@ -154,21 +154,21 @@ fn test_sync_publish_options_route_rejects_orphan_retry_before_callbacks_and_spi
     let spi = Arc::new(FakeEventBusSpi::new());
     let bus = EventBus::from_spi(ProviderId::new("test.publish").expect("provider ID"), spi.clone())
         .expect("facade construction");
-    let interceptor_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let handler_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let interceptor_calls = Arc::new(qubit_atomic::atomic::primitive::AtomicUsize::new(0));
+    let handler_calls = Arc::new(qubit_atomic::atomic::primitive::AtomicUsize::new(0));
     let options = PublishOptions::builder()
         .retry_cancellation_token(RetryCancellationToken::new())
         .interceptor({
             let calls = interceptor_calls.clone();
             move |event| {
-                calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                calls.seq_cst().fetch_add(1);
                 Ok(Some(event))
             }
         })
         .error_handler({
             let calls = handler_calls.clone();
             move |_, _| {
-                calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                calls.seq_cst().fetch_add(1);
             }
         })
         .build();
@@ -186,8 +186,8 @@ fn test_sync_publish_options_route_rejects_orphan_retry_before_callbacks_and_spi
     assert!(
         matches!(error.cause(), PublishError::Configuration(ConfigurationError::InvalidField { field: "retry_configuration", message }) if message.contains("cancellation") && message.contains("policy"))
     );
-    assert_eq!(interceptor_calls.load(std::sync::atomic::Ordering::SeqCst), 0);
-    assert_eq!(handler_calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+    assert_eq!(interceptor_calls.load_seq_cst(), 0);
+    assert_eq!(handler_calls.load_seq_cst(), 0);
     assert!(!spi.operation_log().contains(&"publish"));
     let _ = bus.shutdown(ShutdownMode::Immediate);
 }

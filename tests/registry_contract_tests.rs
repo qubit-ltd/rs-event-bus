@@ -9,12 +9,11 @@
 
 mod registry;
 
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::future::Future;
 use std::io::Error;
 use std::pin::pin;
 use std::sync::Arc;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::task::Context;
 use std::task::Poll;
 use std::task::Wake;
@@ -96,7 +95,7 @@ impl ServiceProvider<EventBusSpec> for StubProvider {
         &self,
         _: &EventBusConfig,
     ) -> Result<Arc<dyn EventBusSpi>, ProviderFailure<EventBusProviderError>> {
-        self.creates.fetch_add(1, Ordering::SeqCst);
+        self.creates.seq_cst().fetch_add(1);
         if self.create_unavailable {
             return Err(ProviderFailure::unavailable(EventBusProviderError::provider(
                 Error::other("backend unavailable"),
@@ -248,7 +247,7 @@ fn test_registry_resolves_alias_and_snapshots_provider_descriptor() {
             &config,
         )
         .expect("alias resolves to registered provider");
-    assert_eq!(1, creates.load(Ordering::SeqCst));
+    assert_eq!(1, creates.load_seq_cst());
 }
 
 #[test]
@@ -287,8 +286,8 @@ fn test_registry_falls_back_when_created_spi_lacks_required_capability() {
     let request = PublishRequest::new(Topic::<u32>::new("test.topic").expect("topic is valid"), 42)
         .expect("event ID generation succeeds");
     let receipt = bus.publish(request).expect("selected SPI accepts publication");
-    assert_eq!(1, ephemeral_creates.load(Ordering::SeqCst));
-    assert_eq!(1, durable_creates.load(Ordering::SeqCst));
+    assert_eq!(1, ephemeral_creates.load_seq_cst());
+    assert_eq!(1, durable_creates.load_seq_cst());
     assert_eq!("durable", receipt.provider_id().as_str());
 }
 
@@ -328,8 +327,8 @@ fn test_operation_failure_does_not_resolve_a_fallback_provider() {
         .expect("event ID generation succeeds");
 
     assert!(bus.publish(request).is_err());
-    assert_eq!(1, first_creates.load(Ordering::SeqCst));
-    assert_eq!(0, second_creates.load(Ordering::SeqCst));
+    assert_eq!(1, first_creates.load_seq_cst());
+    assert_eq!(0, second_creates.load_seq_cst());
 }
 
 #[test]
@@ -390,8 +389,8 @@ fn test_unavailable_provider_falls_back_only_during_creation() {
         .expect("event ID generation succeeds");
     let receipt = bus.publish(request).expect("fallback provider accepts publication");
 
-    assert_eq!(1, unavailable_creates.load(Ordering::SeqCst));
-    assert_eq!(1, success_creates.load(Ordering::SeqCst));
+    assert_eq!(1, unavailable_creates.load_seq_cst());
+    assert_eq!(1, success_creates.load_seq_cst());
     assert_eq!("available", receipt.provider_id().as_str());
 }
 
@@ -530,7 +529,7 @@ impl AsyncServiceProvider<EventBusSpec> for StubAsyncProvider {
         &'a self,
         _: &'a EventBusConfig,
     ) -> ProviderFuture<'a, Result<Arc<dyn AsyncEventBusSpi>, ProviderFailure<EventBusProviderError>>> {
-        self.creates.fetch_add(1, Ordering::SeqCst);
+        self.creates.seq_cst().fetch_add(1);
         let capabilities = self.capabilities;
         let encoded_messages = self.encoded_messages.clone();
         Box::pin(async move {
@@ -555,7 +554,7 @@ impl AsyncEventBusSpi for StubAsyncSpi {
 
     fn publish<'a>(&'a self, message: OutboundMessage) -> SpiFuture<'a, Result<PublishAcknowledgement, SpiError>> {
         if matches!(message.payload(), TransportPayload::Encoded(_)) {
-            self.encoded_messages.fetch_add(1, Ordering::SeqCst);
+            self.encoded_messages.seq_cst().fetch_add(1);
         }
         Box::pin(async {
             Ok(PublishAcknowledgement::Accepted {
@@ -620,8 +619,8 @@ fn test_async_registry_fallback_retains_the_successful_provider_identity() {
         .expect("event ID generation succeeds");
     let receipt = block_on(bus.publish(request)).expect("selected async SPI accepts publication");
 
-    assert_eq!(1, ephemeral_creates.load(Ordering::SeqCst));
-    assert_eq!(1, durable_creates.load(Ordering::SeqCst));
+    assert_eq!(1, ephemeral_creates.load_seq_cst());
+    assert_eq!(1, durable_creates.load_seq_cst());
     assert_eq!("async-durable", receipt.provider_id().as_str());
 }
 
@@ -696,7 +695,7 @@ fn test_async_registry_installs_configured_codec_registry_into_the_facade() {
         .expect("event ID generation succeeds");
 
     let _ = block_on(bus.publish(request)).expect("registered codec encodes async publication");
-    assert_eq!(1, encoded_messages.load(Ordering::SeqCst));
+    assert_eq!(1, encoded_messages.load_seq_cst());
 }
 
 /// Minimal codec used to verify that registry configuration reaches the facade.

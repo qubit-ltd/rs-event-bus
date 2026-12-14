@@ -9,10 +9,9 @@
 
 mod support;
 
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 use std::time::Duration;
 use std::time::Instant;
@@ -34,7 +33,7 @@ use crate::support::fake_spi::FakeEventBusSpi;
 
 fn wait_for(calls: &AtomicUsize, expected: usize) {
     let deadline = Instant::now() + Duration::from_secs(2);
-    while calls.load(Ordering::Acquire) < expected {
+    while calls.load() < expected {
         assert!(Instant::now() < deadline, "handler did not start before deadline");
         std::thread::yield_now();
     }
@@ -49,7 +48,7 @@ fn test_default_gap_policy_stops_sync_subscription_with_the_gap_reason() {
     let handler_calls = calls.clone();
     let subscription = bus
         .subscribe(SubscribeRequest::new("gap-test", topic.clone()).unwrap(), move |_| {
-            handler_calls.fetch_add(1, Ordering::SeqCst);
+            handler_calls.seq_cst().fetch_add(1);
             Ok::<(), DeliveryError>(())
         })
         .unwrap();
@@ -72,7 +71,7 @@ fn test_default_gap_policy_stops_sync_subscription_with_the_gap_reason() {
     }
 
     let _ = bus.publish(PublishRequest::new(topic, 7).unwrap()).unwrap();
-    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    assert_eq!(calls.load_seq_cst(), 0);
     subscription.cancel().unwrap();
     let _ = bus.shutdown(ShutdownMode::Immediate).unwrap();
 }
@@ -103,7 +102,7 @@ fn test_stop_gap_publishes_stopped_state_before_blocked_diagnostic() {
     let handler_calls = calls.clone();
     let subscription = bus
         .subscribe(SubscribeRequest::new("gap-stop", topic.clone()).unwrap(), move |_| {
-            handler_calls.fetch_add(1, Ordering::Release);
+            handler_calls.rmw(qubit_atomic::atomic::RmwOrder::Release).fetch_add(1);
             Ok::<(), DeliveryError>(())
         })
         .unwrap();
@@ -113,20 +112,12 @@ fn test_stop_gap_publishes_stopped_state_before_blocked_diagnostic() {
         .recv_timeout(Duration::from_secs(2))
         .expect("gap observer entered");
     let _ = bus.publish(PublishRequest::new(topic, 1).unwrap()).unwrap();
-    assert_eq!(
-        0,
-        calls.load(Ordering::Acquire),
-        "queued work must not cross the stop barrier"
-    );
+    assert_eq!(0, calls.load(), "queued work must not cross the stop barrier");
     release_tx.send(()).unwrap();
     assert!(stopped_in_observer, "stop barrier must be visible in the observer");
     let subscription = handle.lock().unwrap().take().unwrap();
     subscription.cancel().unwrap();
-    assert_eq!(
-        0,
-        calls.load(Ordering::Acquire),
-        "stopped subscription must discard later work"
-    );
+    assert_eq!(0, calls.load(), "stopped subscription must discard later work");
     let _ = bus.shutdown(ShutdownMode::Immediate).unwrap();
 }
 
@@ -158,7 +149,7 @@ fn test_continue_gap_emits_diagnostic_and_keeps_receiving() {
                 .unwrap()
                 .with_options(options),
             move |_| {
-                handler_calls.fetch_add(1, Ordering::Release);
+                handler_calls.rmw(qubit_atomic::atomic::RmwOrder::Release).fetch_add(1);
                 Ok::<(), DeliveryError>(())
             },
         )

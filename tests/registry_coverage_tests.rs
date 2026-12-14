@@ -8,13 +8,12 @@
 //! Public-contract coverage for provider capability validation and async SPI
 //! delegation.
 
+use qubit_atomic::atomic::primitive::AtomicBool;
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::error::Error;
 use std::future::Future;
 use std::pin::pin;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::task::Context;
 use std::task::Poll;
 use std::task::Wake;
@@ -95,7 +94,7 @@ impl AsyncServiceProvider<EventBusSpec> for TestProvider {
         &'a self,
         _: &'a EventBusConfig,
     ) -> ProviderFuture<'a, Result<Arc<dyn AsyncEventBusSpi>, ProviderFailure<EventBusProviderError>>> {
-        self.calls.creates.fetch_add(1, Ordering::SeqCst);
+        self.calls.creates.seq_cst().fetch_add(1);
         let calls = self.calls.clone();
         let capabilities = self.capabilities;
         Box::pin(async move { Ok(Arc::new(TestSpi { calls, capabilities }) as Arc<dyn AsyncEventBusSpi>) })
@@ -109,16 +108,16 @@ struct TestSpi {
 
 impl AsyncEventBusSpi for TestSpi {
     fn capabilities(&self) -> EventBusCapabilities {
-        self.calls.capabilities.fetch_add(1, Ordering::SeqCst);
+        self.calls.capabilities.seq_cst().fetch_add(1);
         assert!(
-            !self.calls.panic_capabilities.load(Ordering::Acquire),
+            !self.calls.panic_capabilities.load(),
             "provider capabilities panic requested by test"
         );
         self.capabilities
     }
 
     fn publish<'a>(&'a self, message: OutboundMessage) -> SpiFuture<'a, Result<PublishAcknowledgement, SpiError>> {
-        self.calls.publish.fetch_add(1, Ordering::SeqCst);
+        self.calls.publish.seq_cst().fetch_add(1);
         assert!(matches!(message.payload(), TransportPayload::Native(_)));
         Box::pin(async move {
             Ok(PublishAcknowledgement::Accepted {
@@ -132,13 +131,13 @@ impl AsyncEventBusSpi for TestSpi {
         &'a self,
         _: SpiSubscriptionRequest,
     ) -> SpiFuture<'a, Result<Box<dyn AsyncEventSubscriptionSpi>, SpiError>> {
-        self.calls.subscribe.fetch_add(1, Ordering::SeqCst);
+        self.calls.subscribe.seq_cst().fetch_add(1);
         let calls = self.calls.clone();
         Box::pin(async move { Ok(Box::new(TestSubscription { calls }) as Box<dyn AsyncEventSubscriptionSpi>) })
     }
 
     fn shutdown<'a>(&'a self, _: ShutdownMode) -> SpiFuture<'a, Result<ShutdownOutcome, SpiError>> {
-        self.calls.shutdown.fetch_add(1, Ordering::SeqCst);
+        self.calls.shutdown.seq_cst().fetch_add(1);
         Box::pin(async { Ok(ShutdownOutcome::Complete) })
     }
 }
@@ -157,7 +156,7 @@ impl AsyncEventSubscriptionSpi for TestSubscription {
     }
 
     fn close<'a>(&'a mut self) -> SpiFuture<'a, Result<(), SpiError>> {
-        self.calls.close.fetch_add(1, Ordering::SeqCst);
+        self.calls.close.seq_cst().fetch_add(1);
         Box::pin(async { Ok(()) })
     }
 }
@@ -269,25 +268,25 @@ fn test_async_identified_spi_delegates_facade_operations_and_keeps_provider_iden
     let request = PublishRequest::new(Topic::<u32>::new("coverage.topic").unwrap(), 7).unwrap();
     let receipt = block_on(bus.publish(request)).expect("SPI accepts publication");
     assert_eq!("coverage-async", receipt.provider_id().as_str());
-    assert_eq!(1, calls.publish.load(Ordering::SeqCst));
+    assert_eq!(1, calls.publish.load_seq_cst());
 
     let request = SubscribeRequest::new("coverage-subscriber", Topic::<u32>::new("coverage.topic").unwrap())
         .expect("valid subscriber ID");
     let mut subscription = block_on(bus.subscribe(request)).expect("SPI creates receiver");
-    assert_eq!(1, calls.subscribe.load(Ordering::SeqCst));
+    assert_eq!(1, calls.subscribe.load_seq_cst());
     block_on(subscription.close()).expect("receiver closes");
     let _ = block_on(bus.shutdown(ShutdownMode::Immediate)).expect("SPI shuts down");
 
-    assert_eq!(1, calls.capabilities.load(Ordering::SeqCst));
-    assert_eq!(1, calls.shutdown.load(Ordering::SeqCst));
-    assert_eq!(1, calls.close.load(Ordering::SeqCst));
+    assert_eq!(1, calls.capabilities.load_seq_cst());
+    assert_eq!(1, calls.shutdown.load_seq_cst());
+    assert_eq!(1, calls.close.load_seq_cst());
 }
 
 #[test]
 fn test_async_registry_classifies_capability_panic_as_creation_failure() {
     let registry = AsyncEventBusRegistry::new();
     let calls = Arc::new(Counters::default());
-    calls.panic_capabilities.store(true, Ordering::Release);
+    calls.panic_capabilities.store(true);
     registry
         .register(TestProvider {
             id: "capability-panic",
@@ -299,7 +298,7 @@ fn test_async_registry_classifies_capability_panic_as_creation_failure() {
 
     let result = block_on(registry.create(&EventBusConfig::default()));
     assert!(matches!(result, Err(ProviderError::Creation { .. })));
-    assert_eq!(1, calls.capabilities.load(Ordering::SeqCst));
+    assert_eq!(1, calls.capabilities.load_seq_cst());
 }
 
 #[test]
@@ -341,7 +340,7 @@ fn test_async_registry_uses_default_and_configured_selections_and_resolves_alias
     let request = PublishRequest::new(Topic::<u32>::new("coverage.config").unwrap(), 2).unwrap();
     let receipt = block_on(configured_bus.publish(request)).expect("config-selected provider publishes");
     assert_eq!("coverage-async-alias-target", receipt.provider_id().as_str());
-    assert_eq!(2, calls.creates.load(Ordering::SeqCst));
+    assert_eq!(2, calls.creates.load_seq_cst());
 
     registry.seal();
     assert!(registry.is_sealed());
@@ -390,8 +389,8 @@ fn test_async_registry_falls_back_for_unsupported_candidates_and_reports_exhaust
     let request = PublishRequest::new(Topic::<u32>::new("coverage.fallback").unwrap(), 3).unwrap();
     let receipt = block_on(bus.publish(request)).expect("fallback provider publishes");
     assert_eq!("coverage-durable", receipt.provider_id().as_str());
-    assert_eq!(1, ephemeral_calls.creates.load(Ordering::SeqCst));
-    assert_eq!(1, durable_calls.creates.load(Ordering::SeqCst));
+    assert_eq!(1, ephemeral_calls.creates.load_seq_cst());
+    assert_eq!(1, durable_calls.creates.load_seq_cst());
 
     let exhausted_registry = AsyncEventBusRegistry::new();
     let first = Arc::new(Counters::default());
@@ -418,8 +417,8 @@ fn test_async_registry_falls_back_for_unsupported_candidates_and_reports_exhaust
     let error = block_on(exhausted_registry.create_selected(&exhausted, &required))
         .map_or_else(|error| error, |_| panic!("all unsupported candidates must fail"));
     assert!(matches!(error, ProviderError::Creation { .. }));
-    assert_eq!(1, first.creates.load(Ordering::SeqCst));
-    assert_eq!(1, second.creates.load(Ordering::SeqCst));
+    assert_eq!(1, first.creates.load_seq_cst());
+    assert_eq!(1, second.creates.load_seq_cst());
 }
 
 #[test]

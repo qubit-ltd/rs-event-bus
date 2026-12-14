@@ -10,14 +10,13 @@
 
 mod support;
 
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::any::TypeId;
 use std::error::Error;
 use std::io::Error as IoError;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::thread;
 use std::time::Duration;
 use std::time::SystemTime;
@@ -204,7 +203,7 @@ impl EventBusSpi for CoverageSpi {
     }
 
     fn publish(&self, message: OutboundMessage) -> Result<PublishAcknowledgement, SpiError> {
-        self.publish_calls.fetch_add(1, Ordering::AcqRel);
+        self.publish_calls.fetch_add(1);
         if let TransportPayload::Native(payload) = message.payload() {
             self.native_payload_types
                 .lock()
@@ -385,7 +384,7 @@ impl EventBusSpi for ScriptedFailureSpi {
     }
 
     fn publish(&self, _message: OutboundMessage) -> Result<PublishAcknowledgement, SpiError> {
-        let attempt = self.publish_calls.fetch_add(1, Ordering::AcqRel) + 1;
+        let attempt = self.publish_calls.fetch_add(1) + 1;
         if attempt <= self.failures_before_success {
             return Err(SpiError::Publish {
                 provider_id: "scripted".into(),
@@ -434,7 +433,7 @@ impl AsyncEventBusSpi for EncodedAsyncPublishSpi {
     }
 
     fn publish<'a>(&'a self, _message: OutboundMessage) -> SpiFuture<'a, Result<PublishAcknowledgement, SpiError>> {
-        self.0.fetch_add(1, Ordering::AcqRel);
+        self.0.fetch_add(1);
         Box::pin(async {
             Ok(PublishAcknowledgement::Accepted {
                 provider_message_id: None,
@@ -568,7 +567,7 @@ fn test_encoded_publish_retains_codec_failure_and_skips_provider_call() {
     let error = bus.publish(request).unwrap_err();
     assert!(matches!(error.cause(), PublishError::Codec(CodecError::Encode { .. })));
     assert!(Error::source(&error).is_some());
-    assert_eq!(spi.publish_calls.load(Ordering::Acquire), 0);
+    assert_eq!(spi.publish_calls.load(), 0);
     let _ = bus.shutdown(ShutdownMode::Immediate).unwrap();
 }
 
@@ -604,7 +603,7 @@ fn test_encoded_publish_respects_configured_byte_limit_in_sync_and_async_facades
             limit: 4
         })
     ));
-    assert_eq!(sync_spi.publish_calls.load(Ordering::Acquire), 1);
+    assert_eq!(sync_spi.publish_calls.load(), 1);
     let _ = sync_bus.shutdown(ShutdownMode::Immediate).unwrap();
 
     let async_spi = Arc::new(EncodedAsyncPublishSpi(AtomicUsize::new(0)));
@@ -623,7 +622,7 @@ fn test_encoded_publish_respects_configured_byte_limit_in_sync_and_async_facades
             limit: 4
         })
     ));
-    assert_eq!(async_spi.0.load(Ordering::Acquire), 0);
+    assert_eq!(async_spi.0.load(), 0);
     let _ = block_on(async_bus.shutdown(ShutdownMode::Immediate)).unwrap();
 }
 
@@ -698,7 +697,7 @@ fn test_native_publisher_supports_many_domain_payload_types_without_clone_bounds
         .unwrap();
 
     let observed = spi.native_payload_types.lock().unwrap();
-    assert_eq!(spi.publish_calls.load(Ordering::Acquire), 10);
+    assert_eq!(spi.publish_calls.load(), 10);
     assert_eq!(
         observed.as_slice(),
         [
@@ -730,7 +729,7 @@ fn test_encoded_and_hybrid_capabilities_choose_the_supported_representation() {
     let _ = encoded_bus
         .publish(PublishRequest::new(encoded_topic, "encoded body".to_owned()).unwrap())
         .unwrap();
-    assert_eq!(encoded_spi.publish_calls.load(Ordering::Acquire), 1);
+    assert_eq!(encoded_spi.publish_calls.load(), 1);
     assert!(encoded_spi.native_payload_types.lock().unwrap().is_empty());
     let _ = encoded_bus.shutdown(ShutdownMode::Immediate).unwrap();
 
@@ -767,7 +766,7 @@ fn test_typed_metadata_mutation_error_is_returned_before_provider_publish() {
 
     let error = bus.publish(request).unwrap_err();
     assert!(matches!(error.cause(), PublishError::Configuration(_)));
-    assert_eq!(spi.publish_calls.load(Ordering::Acquire), 0);
+    assert_eq!(spi.publish_calls.load(), 0);
     let _ = bus.shutdown(ShutdownMode::Immediate).unwrap();
 }
 
@@ -818,7 +817,7 @@ fn test_direct_spi_error_is_not_wrapped_in_retry_when_no_policy_is_configured() 
         }
     ));
     assert!(Error::source(&source).is_some());
-    assert_eq!(spi.publish_calls.load(Ordering::Acquire), 1);
+    assert_eq!(spi.publish_calls.load(), 1);
     let _ = bus.shutdown(ShutdownMode::Immediate).unwrap();
 }
 
@@ -837,7 +836,7 @@ fn test_custom_retry_rule_can_override_explicit_non_retryable_spi_classification
     let _ = bus
         .publish(request)
         .expect("custom rule should allow the second attempt");
-    assert_eq!(spi.publish_calls.load(Ordering::Acquire), 2);
+    assert_eq!(spi.publish_calls.load(), 2);
     let _ = bus.shutdown(ShutdownMode::Immediate).unwrap();
 }
 
@@ -877,7 +876,7 @@ fn test_terminal_publish_error_handler_can_inspect_shared_non_clone_event_contex
         .unwrap();
 
     assert!(bus.publish(request).is_err());
-    assert_eq!(spi.publish_calls.load(Ordering::Acquire), 1);
+    assert_eq!(spi.publish_calls.load(), 1);
     assert_eq!(
         *observed.lock().unwrap(),
         Some((
@@ -915,7 +914,7 @@ fn test_typed_publisher_interceptor_panic_is_converted_to_scoped_error() {
             message,
         } if message.contains("typed publisher middleware panic")
     ));
-    assert_eq!(spi.publish_calls.load(Ordering::Acquire), 0);
+    assert_eq!(spi.publish_calls.load(), 0);
     let _ = bus.shutdown(ShutdownMode::Immediate).unwrap();
 }
 
@@ -1043,7 +1042,7 @@ fn test_diagnostics_skip_preflight_failures_isolate_panics_and_stop_after_observ
     let observed_calls = calls.clone();
     let handle = bus.observe_diagnostics(move |diagnostic| {
         assert!(matches!(diagnostic, Diagnostic::AdmissionRejected { .. }));
-        observed_calls.fetch_add(1, Ordering::AcqRel);
+        observed_calls.fetch_add(1);
     });
 
     let preflight_error = bus
@@ -1062,19 +1061,19 @@ fn test_diagnostics_skip_preflight_failures_isolate_panics_and_stop_after_observ
             capability: "delayed_delivery"
         })
     ));
-    assert_eq!(spi.publish_calls.load(Ordering::Acquire), 0);
-    assert_eq!(calls.load(Ordering::Acquire), 0);
+    assert_eq!(spi.publish_calls.load(), 0);
+    assert_eq!(calls.load(), 0);
 
     let _ = bus
         .publish(PublishRequest::new(Topic::new("diagnostics.valid").unwrap(), 2).unwrap())
         .unwrap();
-    assert_eq!(calls.load(Ordering::Acquire), 1);
+    assert_eq!(calls.load(), 1);
 
     drop(handle);
     let _ = bus
         .publish(PublishRequest::new(Topic::new("diagnostics.closed").unwrap(), 3).unwrap())
         .unwrap();
-    assert_eq!(calls.load(Ordering::Acquire), 1);
+    assert_eq!(calls.load(), 1);
 
     drop(panic_handle);
     let _ = bus.shutdown(ShutdownMode::Immediate).unwrap();

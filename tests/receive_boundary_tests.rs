@@ -9,6 +9,8 @@
 //! facades.
 mod support;
 
+use qubit_atomic::atomic::primitive::AtomicBool;
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::error::Error as StdError;
 use std::fmt;
 use std::future::poll_fn;
@@ -16,9 +18,6 @@ use std::io::Error as IoError;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 use std::task::Poll;
 use std::thread;
@@ -137,7 +136,7 @@ impl EventCodec<u32> for Probe {
         Ok(Arc::from([1]))
     }
     fn validate_metadata(&self, value: &EncodedPayload) -> Result<(), CodecError> {
-        self.validate.fetch_add(1, Ordering::SeqCst);
+        self.validate.seq_cst().fetch_add(1);
         if self.mode == 1 {
             panic!("permanent metadata panic");
         }
@@ -156,7 +155,7 @@ impl EventCodec<u32> for Probe {
         }
     }
     fn decode(&self, _: &EncodedPayload) -> Result<u32, CodecError> {
-        self.decode.fetch_add(1, Ordering::SeqCst);
+        self.decode.seq_cst().fetch_add(1);
         if self.mode == 2 {
             panic!("permanent decode panic");
         }
@@ -170,7 +169,7 @@ impl EventCodec<u32> for Probe {
                 source: Box::new(PanicDisplay),
             });
         }
-        if self.mode == 6 && self.decode.load(Ordering::SeqCst) == 1 {
+        if self.mode == 6 && self.decode.load_seq_cst() == 1 {
             return Err(CodecError::Decode {
                 source: Box::new(PanicOnDropCodecSource),
             });
@@ -204,7 +203,7 @@ fn test_sync_codec_stop_display_panic_preserves_cause_and_abandonment() {
             )
             .expect("request"),
             move |_| {
-                handled_by_callback.fetch_add(1, Ordering::SeqCst);
+                handled_by_callback.seq_cst().fetch_add(1);
             },
         )
         .expect("subscription");
@@ -220,8 +219,8 @@ fn test_sync_codec_stop_display_panic_preserves_cause_and_abandonment() {
     assert_eq!(event_id.as_str(), "source-record");
     let source_error = StdError::source(error.as_ref()).expect("original codec error retained");
     assert!(source_error.downcast_ref::<PanicDisplay>().is_some());
-    assert_eq!(handled.load(Ordering::SeqCst), 0);
-    assert_eq!(source.settled.load(Ordering::SeqCst), 0);
+    assert_eq!(handled.load_seq_cst(), 0);
+    assert_eq!(source.settled.load_seq_cst(), 0);
     assert!(source.dispositions.lock().expect("disposition log").is_empty());
     assert_eq!(
         diagnostic_receiver
@@ -265,7 +264,7 @@ struct DropProbe {
 
 impl Drop for DropProbe {
     fn drop(&mut self) {
-        self.drops.fetch_add(1, Ordering::SeqCst);
+        self.drops.seq_cst().fetch_add(1);
         if self.panic {
             panic!("injected receive cleanup panic");
         }
@@ -331,8 +330,8 @@ impl Receiver {
     /// Records one provider close attempt; the injected failure retains its
     /// source.
     fn close_result(&self) -> Result<(), SpiError> {
-        self.source.closed.fetch_add(1, Ordering::SeqCst);
-        if self.source.close_failed.load(Ordering::SeqCst) {
+        self.source.closed.seq_cst().fetch_add(1);
+        if self.source.close_failed.load_seq_cst() {
             Err(SpiError::Operation {
                 provider_id: "probe".into(),
                 operation: "close",
@@ -350,9 +349,7 @@ impl Receiver {
     fn next(&mut self) -> ReceiveOutcome {
         let good = self.source.first_good && self.delivered == 0 || self.source.good_after_first && self.delivered > 0;
         if self.delivered > usize::from(self.source.first_good || self.source.good_after_first)
-            || self.source.settled.load(Ordering::SeqCst) > 0
-                && !self.source.first_good
-                && !self.source.good_after_first
+            || self.source.settled.load_seq_cst() > 0 && !self.source.first_good && !self.source.good_after_first
         {
             return ReceiveOutcome::Closed;
         }
@@ -420,7 +417,7 @@ impl EventSubscriptionSpi for Receiver {
     fn receive(&mut self, _: Duration) -> Result<ReceiveOutcome, SpiError> {
         if self.delivered == 1 && self.source.first_good {
             let deadline = Instant::now() + Duration::from_secs(5);
-            while self.source.wait_second.load(Ordering::SeqCst) {
+            while self.source.wait_second.load_seq_cst() {
                 assert!(Instant::now() < deadline, "first handler starts before second receive");
                 thread::yield_now();
             }
@@ -433,7 +430,7 @@ impl EventSubscriptionSpi for Receiver {
             .lock()
             .expect("settlement log")
             .push(disposition);
-        self.source.settled.fetch_add(1, Ordering::SeqCst);
+        self.source.settled.seq_cst().fetch_add(1);
         Ok(())
     }
     fn close(&mut self) -> Result<(), SpiError> {
@@ -472,13 +469,13 @@ impl AsyncEventSubscriptionSpi for Receiver {
                 .lock()
                 .expect("settlement log")
                 .push(disposition);
-            self.source.settled.fetch_add(1, Ordering::SeqCst);
+            self.source.settled.seq_cst().fetch_add(1);
             Ok(())
         })
     }
     fn close<'a>(&'a mut self) -> SpiFuture<'a, Result<(), SpiError>> {
         Box::pin(poll_fn(move |_| {
-            if self.source.close_paused.load(Ordering::SeqCst) {
+            if self.source.close_paused.load_seq_cst() {
                 return Poll::Pending;
             }
             Poll::Ready(self.close_result())
@@ -534,7 +531,7 @@ fn verify_boundary(
             .subscribe(SubscribeRequest::new("probe", topic).expect("request"), |_| {})
             .expect("subscription");
         let deadline = Instant::now() + Duration::from_secs(5);
-        while source.closed.load(Ordering::SeqCst) == 0 {
+        while source.closed.load_seq_cst() == 0 {
             assert!(Instant::now() < deadline, "receiver completes");
             thread::yield_now();
         }
@@ -545,21 +542,13 @@ fn verify_boundary(
         let _ = bus.shutdown(ShutdownMode::Immediate).expect("shutdown");
     }
     assert_eq!(
-        probe.validate.load(Ordering::SeqCst),
+        probe.validate.load_seq_cst(),
         expected_validate,
         "metadata callback count"
     );
-    assert_eq!(
-        probe.decode.load(Ordering::SeqCst),
-        expected_decode,
-        "decode callback count"
-    );
+    assert_eq!(probe.decode.load_seq_cst(), expected_decode, "decode callback count");
     if expected_decode == 0 {
-        assert_eq!(
-            source.settled.load(Ordering::SeqCst),
-            0,
-            "durable source remains unsettled"
-        );
+        assert_eq!(source.settled.load_seq_cst(), 0, "durable source remains unsettled");
         assert!(
             source.dispositions.lock().expect("settlement log").is_empty(),
             "fail-stop submits no Accept, Retry or Reject"
@@ -614,7 +603,7 @@ fn test_header_limit_stops_before_codec_and_settlement_for_sync_and_async() {
                     })
                     .expect("subscription");
                 let deadline = Instant::now() + Duration::from_secs(5);
-                while source.closed.load(Ordering::SeqCst) == 0 {
+                while source.closed.load_seq_cst() == 0 {
                     assert!(Instant::now() < deadline);
                     thread::yield_now();
                 }
@@ -630,9 +619,9 @@ fn test_header_limit_stops_before_codec_and_settlement_for_sync_and_async() {
                 error.as_ref(),
                 qubit_event_bus::HeaderLimitError::BytesExceeded { limit: 1 }
             ));
-            assert_eq!(probe.validate.load(Ordering::SeqCst), 0);
-            assert_eq!(probe.decode.load(Ordering::SeqCst), 0);
-            assert_eq!(source.settled.load(Ordering::SeqCst), 0);
+            assert_eq!(probe.validate.load_seq_cst(), 0);
+            assert_eq!(probe.decode.load_seq_cst(), 0);
+            assert_eq!(source.settled.load_seq_cst(), 0);
             assert!(source.dispositions.lock().expect("settlement log").is_empty());
         }
     }
@@ -730,7 +719,7 @@ fn test_rejected_receive_cleanup_isolates_token_and_transport_panics() {
                     .subscribe(SubscribeRequest::new("cleanup", topic).expect("request"), |_| {})
                     .expect("subscription");
                 let deadline = Instant::now() + Duration::from_secs(5);
-                while source.closed.load(Ordering::SeqCst) == 0 {
+                while source.closed.load_seq_cst() == 0 {
                     assert!(
                         Instant::now() < deadline,
                         "receiver close completes after cleanup panic"
@@ -746,11 +735,11 @@ fn test_rejected_receive_cleanup_isolates_token_and_transport_panics() {
                 let report = bus.shutdown(ShutdownMode::Immediate).expect("shutdown");
                 assert_eq!(report.known_abandoned_deliveries, 1);
             }
-            assert_eq!(token_drops.load(Ordering::SeqCst), 1, "token state released");
-            assert_eq!(payload_drops.load(Ordering::SeqCst), 1, "transport payload released");
-            assert_eq!(source.settled.load(Ordering::SeqCst), 0);
+            assert_eq!(token_drops.load_seq_cst(), 1, "token state released");
+            assert_eq!(payload_drops.load_seq_cst(), 1, "transport payload released");
+            assert_eq!(source.settled.load_seq_cst(), 0);
             assert!(source.dispositions.lock().expect("settlement log").is_empty());
-            assert_eq!(source.closed.load(Ordering::SeqCst), 1);
+            assert_eq!(source.closed.load_seq_cst(), 1);
             let expected_cleanup_count = usize::from(token_panics) + usize::from(payload_panics);
             let messages = (0..(1 + expected_cleanup_count))
                 .map(|_| {
@@ -856,7 +845,7 @@ fn test_async_codec_stop_display_panic_preserves_cause_and_abandonment() {
     .expect("subscription");
     let handled_by_callback = handled.clone();
     let error = manual_async::block_on(subscription.run(move |_| {
-        handled_by_callback.fetch_add(1, Ordering::SeqCst);
+        handled_by_callback.seq_cst().fetch_add(1);
         async { Ok(()) }
     }))
     .expect_err("codec failure stops the async receiver");
@@ -877,8 +866,8 @@ fn test_async_codec_stop_display_panic_preserves_cause_and_abandonment() {
         &reason,
         &subscription.terminal_failure().expect("cause retained")
     ));
-    assert_eq!(handled.load(Ordering::SeqCst), 0);
-    assert_eq!(source.settled.load(Ordering::SeqCst), 0);
+    assert_eq!(handled.load_seq_cst(), 0);
+    assert_eq!(source.settled.load_seq_cst(), 0);
     assert!(source.dispositions.lock().expect("disposition log").is_empty());
     assert_eq!(
         diagnostic_receiver
@@ -888,7 +877,7 @@ fn test_async_codec_stop_display_panic_preserves_cause_and_abandonment() {
         "codec error formatting panicked",
     );
     assert_eq!(subscription.delivery_metrics().metrics.abandoned_ephemeral, 1);
-    assert_eq!(source.closed.load(Ordering::SeqCst), 1);
+    assert_eq!(source.closed.load_seq_cst(), 1);
     let _ = manual_async::block_on(bus.shutdown(ShutdownMode::Immediate)).expect("shutdown");
 }
 
@@ -913,9 +902,9 @@ fn test_permanent_panic_is_unsettled_and_new_subscription_recovers() {
             manual_async::block_on(stopped.run(|_| async { Ok(()) })),
             Err(ReceiveError::Stopped(_))
         ));
-        assert_eq!(probe.validate.load(Ordering::SeqCst), 1);
-        assert_eq!(probe.decode.load(Ordering::SeqCst), usize::from(mode == 2));
-        assert_eq!(source.settled.load(Ordering::SeqCst), 0);
+        assert_eq!(probe.validate.load_seq_cst(), 1);
+        assert_eq!(probe.decode.load_seq_cst(), usize::from(mode == 2));
+        assert_eq!(source.settled.load_seq_cst(), 0);
         assert!(
             source.dispositions.lock().expect("settlement log").is_empty(),
             "fail-stop must never settle with any disposition"
@@ -933,19 +922,19 @@ fn test_permanent_panic_is_unsettled_and_new_subscription_recovers() {
         let handled = Arc::new(AtomicUsize::new(0));
         let callback_count = handled.clone();
         manual_async::block_on(healthy.run(move |_| {
-            callback_count.fetch_add(1, Ordering::SeqCst);
+            callback_count.seq_cst().fetch_add(1);
             async { Ok(()) }
         }))
         .expect("new subscription recovers durable source");
-        assert_eq!(handled.load(Ordering::SeqCst), 1);
-        assert_eq!(source.settled.load(Ordering::SeqCst), 1);
+        assert_eq!(handled.load_seq_cst(), 1);
+        assert_eq!(source.settled.load_seq_cst(), 1);
         let _ = manual_async::block_on(bus.shutdown(ShutdownMode::Immediate)).expect("shutdown");
     }
 }
 #[test]
 fn test_cancelled_close_retains_driver_and_same_cause() {
     let source = Arc::new(Source::new(5, Some(SchemaId::new("v1").expect("schema"))));
-    source.close_paused.store(true, Ordering::SeqCst);
+    source.close_paused.store_seq_cst(true);
     let bus =
         AsyncEventBus::with_config(ProviderId::new("probe").expect("provider"), source.clone(), config()).expect("bus");
     let mut subscription = manual_async::block_on(
@@ -967,10 +956,10 @@ fn test_cancelled_close_retains_driver_and_same_cause() {
     let mut close = Box::pin(subscription.close());
     assert!(manual_async::poll_once(close.as_mut()).is_pending());
     drop(close);
-    source.close_paused.store(false, Ordering::SeqCst);
+    source.close_paused.store_seq_cst(false);
     let _ = manual_async::block_on(bus.shutdown(ShutdownMode::Immediate)).expect("bus driver resumes provider close");
-    assert_eq!(source.closed.load(Ordering::SeqCst), 1);
-    assert_eq!(source.settled.load(Ordering::SeqCst), 0);
+    assert_eq!(source.closed.load_seq_cst(), 1);
+    assert_eq!(source.settled.load_seq_cst(), 0);
     assert!(
         source.dispositions.lock().expect("settlement log").is_empty(),
         "fail-stop must never settle with any disposition"
@@ -1004,12 +993,12 @@ fn test_receive_stop_finishes_already_started_handler() {
     let handler_started = started.clone();
     let handler_finished = finished.clone();
     let mut run = Box::pin(subscription.run(move |_| {
-        handler_started.fetch_add(1, Ordering::SeqCst);
+        handler_started.seq_cst().fetch_add(1);
         let release = handler_release.clone();
         let handler_finished = handler_finished.clone();
         poll_fn(move |_| {
-            if release.load(Ordering::SeqCst) {
-                handler_finished.fetch_add(1, Ordering::SeqCst);
+            if release.load_seq_cst() {
+                handler_finished.seq_cst().fetch_add(1);
                 Poll::Ready(Ok(()))
             } else {
                 Poll::Pending
@@ -1017,17 +1006,17 @@ fn test_receive_stop_finishes_already_started_handler() {
         })
     }));
     assert!(manual_async::poll_once(run.as_mut()).is_pending());
-    assert_eq!(started.load(Ordering::SeqCst), 1);
-    release.store(true, Ordering::SeqCst);
+    assert_eq!(started.load_seq_cst(), 1);
+    release.store_seq_cst(true);
     assert!(matches!(manual_async::block_on(run), Err(ReceiveError::Stopped(_))));
-    assert_eq!(finished.load(Ordering::SeqCst), 1, "started handler completes");
+    assert_eq!(finished.load_seq_cst(), 1, "started handler completes");
     assert_eq!(
-        source.settled.load(Ordering::SeqCst),
+        source.settled.load_seq_cst(),
         0,
         "terminal receive stop leaves the healthy started message unsettled"
     );
     assert_eq!(
-        source.closed.load(Ordering::SeqCst),
+        source.closed.load_seq_cst(),
         1,
         "receiver closes after the handler completes"
     );
@@ -1057,7 +1046,7 @@ fn test_regular_decode_failure_rejects_without_terminal_stop() {
                 })
                 .expect("subscription");
             let deadline = Instant::now() + Duration::from_secs(5);
-            while source.closed.load(Ordering::SeqCst) == 0 {
+            while source.closed.load_seq_cst() == 0 {
                 assert!(Instant::now() < deadline);
                 thread::yield_now();
             }
@@ -1065,7 +1054,7 @@ fn test_regular_decode_failure_rejects_without_terminal_stop() {
             assert!(subscription.terminal_failure().is_none());
             let _ = bus.shutdown(ShutdownMode::Immediate).expect("shutdown");
         }
-        assert_eq!(source.settled.load(Ordering::SeqCst), 1);
+        assert_eq!(source.settled.load_seq_cst(), 1);
         assert_eq!(
             *source.dispositions.lock().expect("settlement log"),
             [DeliveryDisposition::Reject],
@@ -1090,12 +1079,12 @@ fn test_codec_source_drop_panic_does_not_interrupt_decode_rejection() {
             let handled = Arc::new(AtomicUsize::new(0));
             let handled_by_handler = handled.clone();
             manual_async::block_on(subscription.run(move |_| {
-                handled_by_handler.fetch_add(1, Ordering::SeqCst);
+                handled_by_handler.seq_cst().fetch_add(1);
                 async { Ok::<(), qubit_event_bus::DeliveryError>(()) }
             }))
             .expect("source destructor panic is contained after rejection is recorded");
             assert!(subscription.terminal_failure().is_none());
-            assert_eq!(handled.load(Ordering::SeqCst), 1);
+            assert_eq!(handled.load_seq_cst(), 1);
             let _ = manual_async::block_on(bus.shutdown(ShutdownMode::Immediate)).expect("shutdown");
         } else {
             let bus = EventBus::with_config(ProviderId::new("probe").expect("provider"), source.clone(), config())
@@ -1106,21 +1095,21 @@ fn test_codec_source_drop_panic_does_not_interrupt_decode_rejection() {
                 .subscribe(
                     SubscribeRequest::new("drop-panic", topic).expect("request"),
                     move |_| {
-                        handled_by_handler.fetch_add(1, Ordering::SeqCst);
+                        handled_by_handler.seq_cst().fetch_add(1);
                     },
                 )
                 .expect("subscription");
             let deadline = Instant::now() + Duration::from_secs(5);
-            while source.closed.load(Ordering::SeqCst) == 0 {
+            while source.closed.load_seq_cst() == 0 {
                 assert!(Instant::now() < deadline);
                 thread::yield_now();
             }
             subscription.cancel().expect("cancel");
             assert!(subscription.terminal_failure().is_none());
-            assert_eq!(handled.load(Ordering::SeqCst), 1);
+            assert_eq!(handled.load_seq_cst(), 1);
             let _ = bus.shutdown(ShutdownMode::Immediate).expect("shutdown");
         }
-        assert_eq!(source.settled.load(Ordering::SeqCst), 2);
+        assert_eq!(source.settled.load_seq_cst(), 2);
         assert_eq!(
             *source.dispositions.lock().expect("settlement log"),
             [DeliveryDisposition::Reject, DeliveryDisposition::Accept]
@@ -1153,13 +1142,13 @@ fn test_sync_unsupported_reject_cleans_untransferred_panicking_token() {
         )
         .expect("subscription");
     let deadline = Instant::now() + Duration::from_secs(5);
-    while source.closed.load(Ordering::SeqCst) == 0 {
+    while source.closed.load_seq_cst() == 0 {
         assert!(Instant::now() < deadline);
         thread::yield_now();
     }
     subscription.cancel().expect("cancel");
-    assert_eq!(drops.load(Ordering::SeqCst), 1);
-    assert_eq!(source.settled.load(Ordering::SeqCst), 0);
+    assert_eq!(drops.load_seq_cst(), 1);
+    assert_eq!(source.settled.load_seq_cst(), 0);
     assert!(source.dispositions.lock().expect("settlement log").is_empty());
     let diagnostic_list = diagnostics.lock().expect("diagnostic lock");
     assert!(diagnostic_list.iter().any(|diagnostic| matches!(
@@ -1213,12 +1202,12 @@ fn test_content_native_and_ephemeral_stop_contracts() {
             } else {
                 assert!(matches!(error.as_ref(), CodecError::MetadataMismatch { .. }));
             }
-            assert_eq!(probe.validate.load(Ordering::SeqCst), usize::from(!native));
-            assert_eq!(probe.decode.load(Ordering::SeqCst), 0);
+            assert_eq!(probe.validate.load_seq_cst(), usize::from(!native));
+            assert_eq!(probe.decode.load_seq_cst(), 0);
             manual_async::block_on(subscription.close()).expect("close");
             let report = manual_async::block_on(bus.shutdown(ShutdownMode::Immediate)).expect("shutdown");
             assert_eq!(report.known_abandoned_deliveries, u64::from(ephemeral));
-            assert_eq!(source.settled.load(Ordering::SeqCst), 0);
+            assert_eq!(source.settled.load_seq_cst(), 0);
             assert!(
                 source.dispositions.lock().expect("settlement log").is_empty(),
                 "fail-stop must never settle with any disposition"
@@ -1244,7 +1233,7 @@ fn test_sync_permanent_panic_is_once_and_cached() {
             )
             .expect("subscription");
         let deadline = Instant::now() + Duration::from_secs(5);
-        while source.closed.load(Ordering::SeqCst) == 0 {
+        while source.closed.load_seq_cst() == 0 {
             assert!(Instant::now() < deadline);
             thread::yield_now();
         }
@@ -1254,9 +1243,9 @@ fn test_sync_permanent_panic_is_once_and_cached() {
             &reason,
             &subscription.terminal_failure().expect("cause remains")
         ));
-        assert_eq!(probe.validate.load(Ordering::SeqCst), 1);
-        assert_eq!(probe.decode.load(Ordering::SeqCst), usize::from(mode == 2));
-        assert_eq!(source.settled.load(Ordering::SeqCst), 0);
+        assert_eq!(probe.validate.load_seq_cst(), 1);
+        assert_eq!(probe.decode.load_seq_cst(), usize::from(mode == 2));
+        assert_eq!(source.settled.load_seq_cst(), 0);
         assert!(
             source.dispositions.lock().expect("settlement log").is_empty(),
             "fail-stop must never settle with any disposition"
@@ -1282,8 +1271,8 @@ fn test_explicit_legacy_schema_override_can_decode() {
     )
     .expect("subscription");
     manual_async::block_on(subscription.run(|_| async { Ok(()) })).expect("explicit metadata compatibility");
-    assert_eq!(probe.validate.load(Ordering::SeqCst), 1);
-    assert_eq!(probe.decode.load(Ordering::SeqCst), 1);
+    assert_eq!(probe.validate.load_seq_cst(), 1);
+    assert_eq!(probe.decode.load_seq_cst(), 1);
     assert!(subscription.terminal_failure().is_none());
     let _ = manual_async::block_on(bus.shutdown(ShutdownMode::Immediate)).expect("shutdown");
 }
@@ -1292,7 +1281,7 @@ fn test_explicit_legacy_schema_override_can_decode() {
 fn test_sync_receive_stop_drains_started_handler() {
     let mut source = Source::new(5, Some(SchemaId::new("v1").expect("schema")));
     source.first_good = true;
-    source.wait_second.store(true, Ordering::SeqCst);
+    source.wait_second.store_seq_cst(true);
     let source = Arc::new(source);
     let bus =
         EventBus::with_config(ProviderId::new("probe").expect("provider"), source.clone(), config()).expect("bus");
@@ -1309,12 +1298,12 @@ fn test_sync_receive_stop_drains_started_handler() {
             )
             .expect("request"),
             move |_| {
-                handler_source.wait_second.store(false, Ordering::SeqCst);
+                handler_source.wait_second.store_seq_cst(false);
                 wait.lock()
                     .expect("handler gate")
                     .recv()
                     .expect("release started handler");
-                handler_finished.fetch_add(1, Ordering::SeqCst);
+                handler_finished.seq_cst().fetch_add(1);
             },
         )
         .expect("subscription");
@@ -1323,20 +1312,16 @@ fn test_sync_receive_stop_drains_started_handler() {
         assert!(Instant::now() < deadline, "second receive caches failure");
         thread::yield_now();
     }
-    assert_eq!(
-        source.closed.load(Ordering::SeqCst),
-        0,
-        "receiver waits for active handler"
-    );
+    assert_eq!(source.closed.load_seq_cst(), 0, "receiver waits for active handler");
     release.send(()).expect("release handler");
     subscription.cancel().expect("cancel drains handler");
-    assert_eq!(finished.load(Ordering::SeqCst), 1, "started handler completes");
+    assert_eq!(finished.load_seq_cst(), 1, "started handler completes");
     assert_eq!(
-        source.settled.load(Ordering::SeqCst),
+        source.settled.load_seq_cst(),
         0,
         "terminal receive stop leaves the healthy started message unsettled"
     );
-    assert_eq!(source.closed.load(Ordering::SeqCst), 1);
+    assert_eq!(source.closed.load_seq_cst(), 1);
     let _ = bus.shutdown(ShutdownMode::Immediate).expect("shutdown");
 }
 #[test]
@@ -1358,7 +1343,7 @@ fn test_schema_stop_recovers_after_explicit_compatibility_change() {
         manual_async::block_on(stopped.run(|_| async { Ok(()) })),
         Err(ReceiveError::Stopped(_))
     ));
-    assert_eq!(source.settled.load(Ordering::SeqCst), 0);
+    assert_eq!(source.settled.load_seq_cst(), 0);
     assert!(
         source.dispositions.lock().expect("settlement log").is_empty(),
         "fail-stop must never settle with any disposition"
@@ -1374,8 +1359,8 @@ fn test_schema_stop_recovers_after_explicit_compatibility_change() {
     )
     .expect("subscription");
     manual_async::block_on(restored.run(|_| async { Ok(()) })).expect("same durable record recovers");
-    assert_eq!(source.settled.load(Ordering::SeqCst), 1);
-    assert_eq!(source.closed.load(Ordering::SeqCst), 2);
+    assert_eq!(source.settled.load_seq_cst(), 1);
+    assert_eq!(source.closed.load_seq_cst(), 2);
     let _ = manual_async::block_on(bus.shutdown(ShutdownMode::Immediate)).expect("shutdown");
 }
 
@@ -1394,7 +1379,7 @@ fn test_panicking_diagnostic_observer_preserves_cause_and_reports_stop_once() {
             let bus = AsyncEventBus::with_config(ProviderId::new("probe").expect("provider"), source.clone(), config())
                 .expect("bus");
             let _observer = bus.observe_diagnostics(move |diagnostic| {
-                observed.fetch_add(1, Ordering::SeqCst);
+                observed.seq_cst().fetch_add(1);
                 recorded_origins.lock().expect("diagnostic log").push(match diagnostic {
                     Diagnostic::InternalFailure { origin, .. } => origin.to_string(),
                     _ => "other_diagnostic".to_owned(),
@@ -1437,7 +1422,7 @@ fn test_panicking_diagnostic_observer_preserves_cause_and_reports_stop_once() {
             let bus = EventBus::with_config(ProviderId::new("probe").expect("provider"), source.clone(), config())
                 .expect("bus");
             let _observer = bus.observe_diagnostics(move |diagnostic| {
-                observed.fetch_add(1, Ordering::SeqCst);
+                observed.seq_cst().fetch_add(1);
                 recorded_origins.lock().expect("diagnostic log").push(match diagnostic {
                     Diagnostic::InternalFailure { origin, .. } => origin.to_string(),
                     _ => "other_diagnostic".to_owned(),
@@ -1450,7 +1435,7 @@ fn test_panicking_diagnostic_observer_preserves_cause_and_reports_stop_once() {
                 })
                 .expect("subscription");
             let deadline = Instant::now() + Duration::from_secs(5);
-            while source.closed.load(Ordering::SeqCst) == 0 {
+            while source.closed.load_seq_cst() == 0 {
                 assert!(Instant::now() < deadline, "receiver closes despite observer panic");
                 thread::yield_now();
             }
@@ -1465,7 +1450,7 @@ fn test_panicking_diagnostic_observer_preserves_cause_and_reports_stop_once() {
             ));
         }
         assert_eq!(
-            notifications.load(Ordering::SeqCst),
+            notifications.load_seq_cst(),
             1,
             "repeat run/close/shutdown must not repeat terminal diagnostic"
         );
@@ -1493,7 +1478,7 @@ fn assert_independent_close_errors(errors: &SubscriptionCloseErrors) {
 fn test_codec_stop_and_provider_close_failure_remain_separately_observable() {
     for asynchronous in [false, true] {
         let source = Arc::new(Source::new(5, Some(SchemaId::new("v1").expect("schema"))));
-        source.close_failed.store(true, Ordering::SeqCst);
+        source.close_failed.store_seq_cst(true);
         let topic = Topic::new("boundary").expect("topic").with_shared_codec(Probe::new());
         let cause;
         if asynchronous {
@@ -1523,7 +1508,7 @@ fn test_codec_stop_and_provider_close_failure_remain_separately_observable() {
                 panic!("close failure snapshot")
             };
             assert_independent_close_errors(&close_errors);
-            source.close_failed.store(false, Ordering::SeqCst);
+            source.close_failed.store_seq_cst(false);
             let ShutdownError::SubscriptionClose(shutdown_errors) =
                 manual_async::block_on(bus.shutdown(ShutdownMode::Immediate))
                     .expect_err("shutdown retains canonical prior close failure")
@@ -1545,7 +1530,7 @@ fn test_codec_stop_and_provider_close_failure_remain_separately_observable() {
                 )
                 .expect("subscription");
             let deadline = Instant::now() + Duration::from_secs(5);
-            while source.closed.load(Ordering::SeqCst) == 0 {
+            while source.closed.load_seq_cst() == 0 {
                 assert!(Instant::now() < deadline);
                 thread::yield_now();
             }

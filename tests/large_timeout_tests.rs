@@ -7,14 +7,13 @@
 // =============================================================================
 //! Process-isolated checks for very large synchronous wait budgets.
 
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::any::TypeId;
 use std::io;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::sync::Condvar;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
@@ -410,7 +409,7 @@ impl EventBusSpi for ProviderGate {
             panic!("notification publisher sends native payloads");
         };
         let value = payload.downcast_ref::<String>().expect("String payload").clone();
-        if self.publish_count.fetch_add(1, Ordering::AcqRel) == 0 {
+        if self.publish_count.fetch_add(1) == 0 {
             if let Some(sender) = self.entered_sender.lock().unwrap().take() {
                 sender.send(value.clone()).unwrap();
             }

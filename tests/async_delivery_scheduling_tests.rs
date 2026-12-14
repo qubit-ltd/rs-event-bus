@@ -8,14 +8,13 @@
 //! Caller-driven scheduling and bounded settlement contracts.
 mod support;
 
+use qubit_atomic::atomic::primitive::AtomicBool;
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::collections::VecDeque;
 use std::num::NonZeroU32;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::task::Context;
 use std::task::Poll;
 use std::task::Wake;
@@ -154,7 +153,7 @@ impl std::error::Error for SettlementErrorDropPanic {}
 
 impl Drop for SettlementErrorDropPanic {
     fn drop(&mut self) {
-        self.0.fetch_add(1, Ordering::SeqCst);
+        self.0.seq_cst().fetch_add(1);
         panic!("settlement source drop panic");
     }
 }
@@ -191,16 +190,13 @@ impl AsyncEventBusSpi for ProbeBus {
 struct OperationGuard(Arc<AtomicBool>);
 impl OperationGuard {
     fn new(flag: Arc<AtomicBool>) -> Self {
-        assert!(
-            !flag.swap(true, Ordering::SeqCst),
-            "receiver operations must be exclusive"
-        );
+        assert!(!flag.seq_cst().swap(true), "receiver operations must be exclusive");
         Self(flag)
     }
 }
 impl Drop for OperationGuard {
     fn drop(&mut self) {
-        self.0.store(false, Ordering::SeqCst);
+        self.0.store_seq_cst(false);
     }
 }
 /// Receiver adapter that records settlement attempts and enforces operation
@@ -214,8 +210,8 @@ impl AsyncEventSubscriptionSpi for ProbeReceiver {
     fn receive<'a>(&'a mut self, timeout: Duration) -> SpiFuture<'a, Result<ReceiveOutcome, SpiError>> {
         Box::pin(async move {
             let _operation = OperationGuard::new(self.active.clone());
-            let fail_after = self.probe.fail_receive_after_messages.load(Ordering::SeqCst);
-            if fail_after > 0 && self.probe.receives.load(Ordering::SeqCst) >= fail_after {
+            let fail_after = self.probe.fail_receive_after_messages.load_seq_cst();
+            if fail_after > 0 && self.probe.receives.load_seq_cst() >= fail_after {
                 self.probe
                     .receive_outcomes
                     .lock()
@@ -230,8 +226,8 @@ impl AsyncEventSubscriptionSpi for ProbeReceiver {
                     source: Box::new(std::io::Error::other("scripted terminal receive failure")),
                 });
             }
-            let close_after = self.probe.close_after_messages.load(Ordering::SeqCst);
-            if close_after > 0 && self.probe.receives.load(Ordering::SeqCst) >= close_after {
+            let close_after = self.probe.close_after_messages.load_seq_cst();
+            if close_after > 0 && self.probe.receives.load_seq_cst() >= close_after {
                 self.probe
                     .receive_outcomes
                     .lock()
@@ -241,7 +237,7 @@ impl AsyncEventSubscriptionSpi for ProbeReceiver {
             }
             let outcome = self.receiver.receive(timeout).await?;
             if matches!(outcome, ReceiveOutcome::Message(_)) {
-                self.probe.receives.fetch_add(1, Ordering::SeqCst);
+                self.probe.receives.seq_cst().fetch_add(1);
             }
             self.probe
                 .receive_outcomes
@@ -274,9 +270,9 @@ impl AsyncEventSubscriptionSpi for ProbeReceiver {
                 .lock()
                 .expect("settlement attempt log mutex must not be poisoned")
                 .push((identity, disposition));
-            if self.probe.pause.swap(false, Ordering::SeqCst) {
+            if self.probe.pause.seq_cst().swap(false) {
                 std::future::poll_fn(|_| {
-                    if self.probe.gate.load(Ordering::SeqCst) {
+                    if self.probe.gate.load_seq_cst() {
                         Poll::Ready(())
                     } else {
                         Poll::Pending
@@ -288,7 +284,8 @@ impl AsyncEventSubscriptionSpi for ProbeReceiver {
                 && self
                     .probe
                     .reject_failures
-                    .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |remaining| remaining.checked_sub(1))
+                    .seq_cst()
+                    .try_fetch_update(|remaining| remaining.checked_sub(1))
                     .is_ok();
             let failure = if reject_failure {
                 Some(Some(true))
@@ -300,15 +297,12 @@ impl AsyncEventSubscriptionSpi for ProbeReceiver {
                     .pop_front()
             };
             if let Some(retryable) = failure {
-                let source: Box<dyn std::error::Error + Send + Sync> = if self
-                    .probe
-                    .panic_next_settlement_source_drop
-                    .swap(false, Ordering::SeqCst)
-                {
-                    Box::new(SettlementErrorDropPanic(self.probe.settlement_source_drops.clone()))
-                } else {
-                    Box::new(std::io::Error::other("probe failure"))
-                };
+                let source: Box<dyn std::error::Error + Send + Sync> =
+                    if self.probe.panic_next_settlement_source_drop.seq_cst().swap(false) {
+                        Box::new(SettlementErrorDropPanic(self.probe.settlement_source_drops.clone()))
+                    } else {
+                        Box::new(std::io::Error::other("probe failure"))
+                    };
                 return Err(SpiError::Operation {
                     provider_id: "probe".into(),
                     operation: "settle",
@@ -324,7 +318,7 @@ impl AsyncEventSubscriptionSpi for ProbeReceiver {
     fn close<'a>(&'a mut self) -> SpiFuture<'a, Result<(), SpiError>> {
         Box::pin(async move {
             let _operation = OperationGuard::new(self.active.clone());
-            self.probe.closes.fetch_add(1, Ordering::SeqCst);
+            self.probe.closes.seq_cst().fetch_add(1);
             self.receiver.close().await
         })
     }
@@ -335,7 +329,7 @@ impl AsyncEventSubscriptionSpi for ProbeReceiver {
 #[test]
 fn test_natural_closed_drains_received_deliveries() {
     let (bus, fake, probe, _) = setup(config(1, 3, 3, 1, 3));
-    probe.close_after_messages.store(2, Ordering::SeqCst);
+    probe.close_after_messages.store_seq_cst(2);
     let sub = subscribe(&bus, "natural-closed-observation");
     enqueue(&fake, sub.id(), 1, "A");
     enqueue(&fake, sub.id(), 2, "A");
@@ -355,7 +349,7 @@ fn test_natural_closed_drains_received_deliveries() {
                 .push(format!("start:{payload}"));
             if payload == 1 {
                 std::future::poll_fn(|cx| {
-                    if release.load(Ordering::SeqCst) {
+                    if release.load_seq_cst() {
                         Poll::Ready(())
                     } else {
                         let _ = cx;
@@ -402,13 +396,13 @@ fn test_natural_closed_drains_received_deliveries() {
         "provider must report Closed after A1/A2: {at_closed}"
     );
     assert_eq!(
-        probe.receives.load(Ordering::SeqCst),
+        probe.receives.load_seq_cst(),
         2,
         "A1 and A2 must be received: {at_closed}"
     );
 
     drop(run);
-    release_first.store(true, Ordering::SeqCst);
+    release_first.store_seq_cst(true);
     let resume_events = handler_events.clone();
     let mut run = Box::pin(sub.run(move |delivery| {
         let payload = *delivery.payload();
@@ -442,7 +436,7 @@ fn test_natural_closed_drains_received_deliveries() {
             .attempts
             .lock()
             .expect("settlement log mutex must not be poisoned"),
-        probe.closes.load(Ordering::SeqCst),
+        probe.closes.load_seq_cst(),
         sub.delivery_metrics().metrics.abandoned_ephemeral,
     );
     assert!(
@@ -463,11 +457,7 @@ fn test_natural_closed_drains_received_deliveries() {
         2,
         "both tokens settle: {snapshot}"
     );
-    assert_eq!(
-        probe.closes.load(Ordering::SeqCst),
-        1,
-        "receiver closes once: {snapshot}"
-    );
+    assert_eq!(probe.closes.load_seq_cst(), 1, "receiver closes once: {snapshot}");
     assert_eq!(
         sub.delivery_metrics().metrics.abandoned_ephemeral,
         0,
@@ -479,7 +469,7 @@ fn test_natural_closed_drains_received_deliveries() {
 #[test]
 fn test_natural_closed_drains_unordered_deliveries() {
     let (bus, fake, probe, _) = setup(config(1, 3, 3, 1, 3));
-    probe.close_after_messages.store(2, Ordering::SeqCst);
+    probe.close_after_messages.store_seq_cst(2);
     let request = SubscribeRequest::new(
         "natural-closed-unordered",
         Topic::<u32>::new("test.topic").expect("static test topic must be valid"),
@@ -508,7 +498,7 @@ fn test_natural_closed_drains_unordered_deliveries() {
                 .push(format!("start:{payload}"));
             if payload == 1 {
                 std::future::poll_fn(|_| {
-                    if gate.load(Ordering::SeqCst) {
+                    if gate.load_seq_cst() {
                         Poll::Ready(())
                     } else {
                         Poll::Pending
@@ -536,11 +526,11 @@ fn test_natural_closed_drains_unordered_deliveries() {
         }
     }
     assert_eq!(
-        probe.receives.load(Ordering::SeqCst),
+        probe.receives.load_seq_cst(),
         2,
         "unordered A1/A2 reached facade before EOF"
     );
-    gate.store(true, Ordering::SeqCst);
+    gate.store_seq_cst(true);
     for _ in 0..64 {
         result = poll_once(run.as_mut());
         if result.is_ready() {
@@ -558,7 +548,7 @@ fn test_natural_closed_drains_unordered_deliveries() {
             .attempts
             .lock()
             .expect("settlement log mutex must not be poisoned"),
-        probe.closes.load(Ordering::SeqCst),
+        probe.closes.load_seq_cst(),
         sub.delivery_metrics().metrics.abandoned_ephemeral
     );
     assert!(
@@ -579,11 +569,7 @@ fn test_natural_closed_drains_unordered_deliveries() {
         2,
         "both unordered deliveries settle: {snapshot}"
     );
-    assert_eq!(
-        probe.closes.load(Ordering::SeqCst),
-        1,
-        "receiver closes once: {snapshot}"
-    );
+    assert_eq!(probe.closes.load_seq_cst(), 1, "receiver closes once: {snapshot}");
     assert_eq!(
         sub.delivery_metrics().metrics.abandoned_ephemeral,
         0,
@@ -594,7 +580,7 @@ fn test_natural_closed_drains_unordered_deliveries() {
 #[test]
 fn test_natural_closed_preserves_terminal_settlement_failure() {
     let (bus, fake, probe, _) = setup(config(1, 3, 3, 1, 3));
-    probe.close_after_messages.store(2, Ordering::SeqCst);
+    probe.close_after_messages.store_seq_cst(2);
     probe
         .failures
         .lock()
@@ -612,10 +598,10 @@ fn test_natural_closed_preserves_terminal_settlement_failure() {
         let gate = handler_gate.clone();
         let counts = counts.clone();
         async move {
-            counts.0.fetch_add(1, Ordering::SeqCst);
+            counts.0.seq_cst().fetch_add(1);
             if value == 1 {
                 std::future::poll_fn(|_| {
-                    if gate.load(Ordering::SeqCst) {
+                    if gate.load_seq_cst() {
                         Poll::Ready(())
                     } else {
                         Poll::Pending
@@ -623,7 +609,7 @@ fn test_natural_closed_preserves_terminal_settlement_failure() {
                 })
                 .await;
             }
-            counts.1.fetch_add(1, Ordering::SeqCst);
+            counts.1.seq_cst().fetch_add(1);
             Ok(())
         }
     }));
@@ -645,10 +631,7 @@ fn test_natural_closed_preserves_terminal_settlement_failure() {
             .receive_outcomes
             .lock()
             .expect("receive log mutex must not be poisoned"),
-        (
-            handler_counts.0.load(Ordering::SeqCst),
-            handler_counts.1.load(Ordering::SeqCst)
-        ),
+        (handler_counts.0.load_seq_cst(), handler_counts.1.load_seq_cst()),
         probe
             .attempts
             .lock()
@@ -659,7 +642,7 @@ fn test_natural_closed_preserves_terminal_settlement_failure() {
         before_release.contains("Closed"),
         "EOF is consumed before failure: {before_release}"
     );
-    gate.store(true, Ordering::SeqCst);
+    gate.store_seq_cst(true);
     for _ in 0..64 {
         result = poll_once(run.as_mut());
         if result.is_ready() {
@@ -672,16 +655,13 @@ fn test_natural_closed_preserves_terminal_settlement_failure() {
             .receive_outcomes
             .lock()
             .expect("receive log mutex must not be poisoned"),
-        (
-            handler_counts.0.load(Ordering::SeqCst),
-            handler_counts.1.load(Ordering::SeqCst)
-        ),
+        (handler_counts.0.load_seq_cst(), handler_counts.1.load_seq_cst()),
         probe
             .attempts
             .lock()
             .expect("settlement log mutex must not be poisoned"),
         sub.terminal_failure(),
-        probe.closes.load(Ordering::SeqCst),
+        probe.closes.load_seq_cst(),
         sub.delivery_metrics().metrics.abandoned_ephemeral,
     );
     assert!(
@@ -693,7 +673,7 @@ fn test_natural_closed_preserves_terminal_settlement_failure() {
         "terminal settlement cause remains first after EOF: {snapshot}"
     );
     assert_eq!(
-        probe.closes.load(Ordering::SeqCst),
+        probe.closes.load_seq_cst(),
         1,
         "receiver closes after terminal cleanup: {snapshot}"
     );
@@ -707,7 +687,7 @@ fn test_natural_closed_preserves_terminal_settlement_failure() {
 #[test]
 fn test_natural_closed_keeps_local_settlement_retry() {
     let (bus, fake, probe, clock) = setup(config(1, 3, 3, 1, 3));
-    probe.close_after_messages.store(2, Ordering::SeqCst);
+    probe.close_after_messages.store_seq_cst(2);
     probe
         .failures
         .lock()
@@ -727,7 +707,7 @@ fn test_natural_closed_keeps_local_settlement_retry() {
         async move {
             if value == 1 {
                 std::future::poll_fn(|_| {
-                    if gate.load(Ordering::SeqCst) {
+                    if gate.load_seq_cst() {
                         Poll::Ready(())
                     } else {
                         Poll::Pending
@@ -735,7 +715,7 @@ fn test_natural_closed_keeps_local_settlement_retry() {
                 })
                 .await;
             }
-            counts.fetch_add(1, Ordering::SeqCst);
+            counts.seq_cst().fetch_add(1);
             Ok(())
         }
     }));
@@ -759,7 +739,7 @@ fn test_natural_closed_keeps_local_settlement_retry() {
             .contains(&"Closed"),
         "finite stream reaches EOF"
     );
-    gate.store(true, Ordering::SeqCst);
+    gate.store_seq_cst(true);
     for _ in 0..64 {
         result = poll_once(run.as_mut());
         if !probe
@@ -801,8 +781,8 @@ fn test_natural_closed_keeps_local_settlement_retry() {
             .receive_outcomes
             .lock()
             .expect("receive log mutex must not be poisoned"),
-        handler_counts.load(Ordering::SeqCst),
-        probe.closes.load(Ordering::SeqCst),
+        handler_counts.load_seq_cst(),
+        probe.closes.load_seq_cst(),
         sub.delivery_metrics().metrics.abandoned_ephemeral
     );
     assert!(
@@ -819,15 +799,11 @@ fn test_natural_closed_keeps_local_settlement_retry() {
         "A2 successor settles after A1: {snapshot}"
     );
     assert_eq!(
-        handler_counts.load(Ordering::SeqCst),
+        handler_counts.load_seq_cst(),
         2,
         "both handlers complete once: {snapshot}"
     );
-    assert_eq!(
-        probe.closes.load(Ordering::SeqCst),
-        1,
-        "receiver closes once: {snapshot}"
-    );
+    assert_eq!(probe.closes.load_seq_cst(), 1, "receiver closes once: {snapshot}");
     assert_eq!(
         sub.delivery_metrics().metrics.abandoned_ephemeral,
         0,
@@ -838,7 +814,7 @@ fn test_natural_closed_keeps_local_settlement_retry() {
 #[test]
 fn test_terminal_receive_failure_preempts_natural_closed_drain() {
     let (bus, fake, probe, _) = setup(config(1, 3, 3, 1, 3));
-    probe.fail_receive_after_messages.store(2, Ordering::SeqCst);
+    probe.fail_receive_after_messages.store_seq_cst(2);
     let sub = subscribe(&bus, "natural-closed-terminal-receive");
     enqueue(&fake, sub.id(), 1, "A");
     enqueue(&fake, sub.id(), 2, "A");
@@ -850,7 +826,7 @@ fn test_terminal_receive_failure_preempts_natural_closed_drain() {
         async move {
             if value == 1 {
                 std::future::poll_fn(|_| {
-                    if gate.load(Ordering::SeqCst) {
+                    if gate.load_seq_cst() {
                         Poll::Ready(())
                     } else {
                         Poll::Pending
@@ -889,7 +865,7 @@ fn test_terminal_receive_failure_preempts_natural_closed_drain() {
         before_release.contains("Error"),
         "terminal receive failure follows owned receives: {before_release}"
     );
-    gate.store(true, Ordering::SeqCst);
+    gate.store_seq_cst(true);
     for _ in 0..64 {
         result = poll_once(run.as_mut());
         if result.is_ready() {
@@ -907,7 +883,7 @@ fn test_terminal_receive_failure_preempts_natural_closed_drain() {
             .lock()
             .expect("settlement log mutex must not be poisoned"),
         sub.terminal_failure(),
-        probe.closes.load(Ordering::SeqCst),
+        probe.closes.load_seq_cst(),
         sub.delivery_metrics().metrics.abandoned_ephemeral
     );
     assert!(
@@ -917,7 +893,7 @@ fn test_terminal_receive_failure_preempts_natural_closed_drain() {
         "terminal receive cause must remain the first cause: {snapshot}"
     );
     assert_eq!(
-        probe.closes.load(Ordering::SeqCst),
+        probe.closes.load_seq_cst(),
         1,
         "terminal receiver cleanup runs once: {snapshot}"
     );
@@ -1070,7 +1046,7 @@ fn test_drop_run_during_settlement_backoff_resumes_same_token() {
     let calls = Arc::new(AtomicUsize::new(0));
     let seen = calls.clone();
     let mut run = Box::pin(sub.run(move |_| {
-        seen.fetch_add(1, Ordering::SeqCst);
+        seen.seq_cst().fetch_add(1);
         async { Ok(()) }
     }));
     poll_pending(run.as_mut());
@@ -1083,7 +1059,7 @@ fn test_drop_run_during_settlement_backoff_resumes_same_token() {
             .len(),
         1
     );
-    assert_eq!(probe.closes.load(Ordering::SeqCst), 0);
+    assert_eq!(probe.closes.load_seq_cst(), 0);
     let paused = sub.delivery_metrics().metrics;
     assert_eq!(
         (
@@ -1109,7 +1085,7 @@ fn test_drop_run_during_settlement_backoff_resumes_same_token() {
         .expect("settlement attempt log mutex must not be poisoned");
     assert_eq!(attempts.len(), 2);
     assert_eq!(attempts[0], attempts[1]);
-    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(calls.load_seq_cst(), 1);
     drop(attempts);
     drop(resumed);
     let completed = sub.delivery_metrics().metrics;
@@ -1138,7 +1114,7 @@ fn test_async_replaced_settlement_error_drop_panic_preserves_terminal_retry() {
         .lock()
         .expect("injected failure queue mutex must not be poisoned")
         .extend([Some(true), Some(false)]);
-    probe.panic_next_settlement_source_drop.store(true, Ordering::SeqCst);
+    probe.panic_next_settlement_source_drop.store_seq_cst(true);
     let sub = subscribe(&bus, "async-error-drop-panic");
     enqueue(&fake, sub.id(), 1, "A");
     let mut run = Box::pin(sub.run(|_| async { Ok(()) }));
@@ -1156,8 +1132,8 @@ fn test_async_replaced_settlement_error_drop_panic_preserves_terminal_retry() {
     let attempts = probe.attempts.lock().expect("attempt log");
     assert_eq!(attempts.len(), 2);
     assert_eq!(attempts[0], attempts[1]);
-    assert_eq!(probe.settlement_source_drops.load(Ordering::SeqCst), 1);
-    assert_eq!(probe.closes.load(Ordering::SeqCst), 1);
+    assert_eq!(probe.settlement_source_drops.load_seq_cst(), 1);
+    assert_eq!(probe.closes.load_seq_cst(), 1);
 }
 
 #[test]
@@ -1168,13 +1144,13 @@ fn test_async_settlement_success_after_retry_drop_panic_keeps_receiving() {
         .lock()
         .expect("injected failure queue mutex must not be poisoned")
         .push_back(Some(true));
-    probe.panic_next_settlement_source_drop.store(true, Ordering::SeqCst);
+    probe.panic_next_settlement_source_drop.store_seq_cst(true);
     let mut sub = subscribe(&bus, "async-success-retry-drop-panic");
     let calls = Arc::new(AtomicUsize::new(0));
     let observed = calls.clone();
     enqueue(&fake, sub.id(), 1, "A");
     let mut run = Box::pin(sub.run(move |_| {
-        observed.fetch_add(1, Ordering::SeqCst);
+        observed.seq_cst().fetch_add(1);
         async { Ok(()) }
     }));
     poll_pending(run.as_mut());
@@ -1182,11 +1158,11 @@ fn test_async_settlement_success_after_retry_drop_panic_keeps_receiving() {
 
     clock.advance(Duration::from_millis(10)).expect("advance retry backoff");
     poll_pending(run.as_mut());
-    assert_eq!(probe.settlement_source_drops.load(Ordering::SeqCst), 1);
-    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(probe.settlement_source_drops.load_seq_cst(), 1);
+    assert_eq!(calls.load_seq_cst(), 1);
     enqueue(&fake, sub.id(), 2, "B");
     poll_pending(run.as_mut());
-    assert_eq!(calls.load(Ordering::SeqCst), 2);
+    assert_eq!(calls.load_seq_cst(), 2);
     let attempts = probe.attempts.lock().expect("attempt log");
     assert_eq!(attempts.len(), 3);
     assert_eq!(attempts[0], attempts[1]);
@@ -1218,13 +1194,13 @@ fn test_async_confirmed_settlement_continues_after_payload_drop_panic() {
     struct TokenDropProbe(Arc<AtomicUsize>);
     impl Drop for TokenDropProbe {
         fn drop(&mut self) {
-            self.0.fetch_add(1, Ordering::SeqCst);
+            self.0.seq_cst().fetch_add(1);
             panic!("confirmed token drop probe");
         }
     }
     impl Drop for DropProbe {
         fn drop(&mut self) {
-            self.drops.fetch_add(1, Ordering::SeqCst);
+            self.drops.seq_cst().fetch_add(1);
             if self.should_panic {
                 panic!("completed payload drop probe");
             }
@@ -1266,19 +1242,15 @@ fn test_async_confirmed_settlement_continues_after_payload_drop_panic() {
     let calls = Arc::new(AtomicUsize::new(0));
     let observed = calls.clone();
     let mut run = Box::pin(sub.run(move |_| {
-        observed.fetch_add(1, Ordering::SeqCst);
+        observed.seq_cst().fetch_add(1);
         async { Ok(()) }
     }));
     poll_pending(run.as_mut());
 
-    assert_eq!(
-        calls.load(Ordering::SeqCst),
-        2,
-        "the same runner handles both deliveries"
-    );
+    assert_eq!(calls.load_seq_cst(), 2, "the same runner handles both deliveries");
     assert_eq!(probe.attempts.lock().expect("attempt log").len(), 2);
-    assert_eq!(drops.load(Ordering::SeqCst), 2);
-    assert_eq!(token_drops.load(Ordering::SeqCst), 2);
+    assert_eq!(drops.load_seq_cst(), 2);
+    assert_eq!(token_drops.load_seq_cst(), 2);
     let metrics = sub.delivery_metrics().metrics;
     assert_eq!((metrics.completed, metrics.abandoned_ephemeral), (2, 0));
     drop(run);
@@ -1293,26 +1265,26 @@ fn test_cancelled_settlement_replaces_panicking_old_error_after_recording_pause(
         .lock()
         .expect("injected failure queue mutex must not be poisoned")
         .push_back(Some(true));
-    probe.panic_next_settlement_source_drop.store(true, Ordering::SeqCst);
+    probe.panic_next_settlement_source_drop.store_seq_cst(true);
     let sub = subscribe(&bus, "cancel-error-drop-panic");
     enqueue(&fake, sub.id(), 1, "A");
     let calls = Arc::new(AtomicUsize::new(0));
     let seen = calls.clone();
     let mut first_run = Box::pin(sub.run(move |_| {
-        seen.fetch_add(1, Ordering::SeqCst);
+        seen.seq_cst().fetch_add(1);
         async { Ok(()) }
     }));
     poll_pending(first_run.as_mut());
     drop(first_run);
     clock.advance(Duration::from_millis(10)).expect("advance retry backoff");
 
-    probe.pause.store(true, Ordering::SeqCst);
+    probe.pause.store_seq_cst(true);
     let mut paused_run = Box::pin(sub.run(|_| async { panic!("completed handler must not restart") }));
     poll_pending(paused_run.as_mut());
     assert_eq!(probe.attempts.lock().expect("attempt log").len(), 2);
     drop(paused_run);
     assert!(sub.terminal_failure().is_none());
-    assert_eq!(probe.settlement_source_drops.load(Ordering::SeqCst), 1);
+    assert_eq!(probe.settlement_source_drops.load_seq_cst(), 1);
     clock
         .advance(Duration::from_millis(20))
         .expect("advance cancellation backoff");
@@ -1323,7 +1295,7 @@ fn test_cancelled_settlement_replaces_panicking_old_error_after_recording_pause(
     assert_eq!(attempts.len(), 3);
     assert_eq!(attempts[0], attempts[1]);
     assert_eq!(attempts[1], attempts[2]);
-    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(calls.load_seq_cst(), 1);
 }
 
 /// Cancelled in-flight SPI work consumes one attempt and waits before
@@ -1331,14 +1303,14 @@ fn test_cancelled_settlement_replaces_panicking_old_error_after_recording_pause(
 #[test]
 fn test_drop_inflight_attempt_counts_budget_and_backoff_without_stopping_on_pause() {
     let (bus, fake, probe, clock) = setup(config(1, 4, 4, 2, 2));
-    probe.pause.store(true, Ordering::SeqCst);
+    probe.pause.store_seq_cst(true);
     let sub = subscribe(&bus, "resume-attempt");
     enqueue(&fake, sub.id(), 1, "A");
     let mut run = Box::pin(sub.run(|_| async { Ok(()) }));
     poll_pending(run.as_mut());
     drop(run);
     assert!(sub.terminal_failure().is_none());
-    assert_eq!(probe.closes.load(Ordering::SeqCst), 0);
+    assert_eq!(probe.closes.load_seq_cst(), 0);
     let mut resumed = Box::pin(sub.run(|_| async { panic!("handler cannot rerun") }));
     poll_pending(resumed.as_mut());
     assert_eq!(
@@ -1366,7 +1338,7 @@ fn test_drop_inflight_attempt_counts_budget_and_backoff_without_stopping_on_paus
 #[test]
 fn test_cancelled_last_attempt_only_stops_on_resume() {
     let (bus, fake, probe, _) = setup(config(1, 4, 4, 2, 1));
-    probe.pause.store(true, Ordering::SeqCst);
+    probe.pause.store_seq_cst(true);
     let sub = subscribe(&bus, "last-attempt");
     enqueue(&fake, sub.id(), 1, "A");
     let mut run = Box::pin(sub.run(|_| async { Ok(()) }));
@@ -1405,7 +1377,7 @@ fn test_unpolled_run_has_no_handler_or_settlement_side_effects() {
     let sub = subscribe(&bus, "unpolled");
     enqueue(&fake, sub.id(), 1, "A");
     drop(sub.run(|_| async { panic!("unpolled handler") }));
-    assert_eq!(probe.receives.load(Ordering::SeqCst), 0);
+    assert_eq!(probe.receives.load_seq_cst(), 0);
     assert!(
         probe
             .attempts
@@ -1441,7 +1413,7 @@ fn test_hot_backlog_does_not_take_handler_slots_and_owned_is_bounded() {
         *seen.lock().expect("observed delivery log mutex must not be poisoned"),
         [1, 3]
     );
-    assert_eq!(probe.receives.load(Ordering::SeqCst), 4);
+    assert_eq!(probe.receives.load_seq_cst(), 4);
 }
 
 /// An unadvanced settlement timer does not stall an already-running handler.
@@ -1461,14 +1433,14 @@ fn test_backoff_keeps_polling_another_started_handler() {
         let value = *delivery.payload();
         async move {
             std::future::poll_fn(|_| {
-                if gate.load(Ordering::SeqCst) || value == 2 {
+                if gate.load_seq_cst() || value == 2 {
                     Poll::Ready(())
                 } else {
                     Poll::Pending
                 }
             })
             .await;
-            done.fetch_add(1, Ordering::SeqCst);
+            done.seq_cst().fetch_add(1);
             Ok(())
         }
     }));
@@ -1478,11 +1450,11 @@ fn test_backoff_keeps_polling_another_started_handler() {
         .expect("injected failure queue mutex must not be poisoned")
         .push_back(Some(true));
     poll_pending(run.as_mut());
-    assert_eq!(done.load(Ordering::SeqCst), 1);
-    gate.store(true, Ordering::SeqCst);
+    assert_eq!(done.load_seq_cst(), 1);
+    gate.store_seq_cst(true);
     poll_pending(run.as_mut());
     assert_eq!(
-        done.load(Ordering::SeqCst),
+        done.load_seq_cst(),
         2,
         "handler completes while B settlement timer remains unadvanced"
     );
@@ -1505,23 +1477,23 @@ fn test_inflight_settlement_keeps_polling_other_started_handler() {
         let value = *delivery.payload();
         async move {
             std::future::poll_fn(|_| {
-                if gate.load(Ordering::SeqCst) || value == 2 {
+                if gate.load_seq_cst() || value == 2 {
                     Poll::Ready(())
                 } else {
                     Poll::Pending
                 }
             })
             .await;
-            done.fetch_add(1, Ordering::SeqCst);
+            done.seq_cst().fetch_add(1);
             Ok(())
         }
     }));
-    probe.pause.store(true, Ordering::SeqCst);
+    probe.pause.store_seq_cst(true);
     poll_pending(run.as_mut());
-    gate.store(true, Ordering::SeqCst);
+    gate.store_seq_cst(true);
     poll_pending(run.as_mut());
-    assert_eq!(done.load(Ordering::SeqCst), 2);
-    assert_eq!(probe.receives.load(Ordering::SeqCst), 2);
+    assert_eq!(done.load_seq_cst(), 2);
+    assert_eq!(probe.receives.load_seq_cst(), 2);
 }
 
 /// Pause retains the subscription registration cap and close releases it.
@@ -1555,10 +1527,10 @@ fn test_ready_subscriptions_rotate_and_scheduler_notifies_other_session() {
     struct CountWake(AtomicUsize);
     impl Wake for CountWake {
         fn wake(self: Arc<Self>) {
-            self.0.fetch_add(1, Ordering::SeqCst);
+            self.0.seq_cst().fetch_add(1);
         }
         fn wake_by_ref(self: &Arc<Self>) {
-            self.0.fetch_add(1, Ordering::SeqCst);
+            self.0.seq_cst().fetch_add(1);
         }
     }
     let (bus, _, _, _) = setup(config(1, 8, 4, 2, 3));
@@ -1589,7 +1561,7 @@ fn test_ready_subscriptions_rotate_and_scheduler_notifies_other_session() {
             .push(("first", *delivery.payload()));
         async move {
             std::future::poll_fn(|_| {
-                if gate.load(Ordering::SeqCst) {
+                if gate.load_seq_cst() {
                     Poll::Ready(())
                 } else {
                     Poll::Pending
@@ -1616,11 +1588,11 @@ fn test_ready_subscriptions_rotate_and_scheduler_notifies_other_session() {
     for _ in 0..16 {
         assert!(std::future::Future::poll(second_run.as_mut(), &mut context).is_pending());
     }
-    wake.0.store(0, Ordering::SeqCst);
-    gate.store(true, Ordering::SeqCst);
+    wake.0.store_seq_cst(0);
+    gate.store_seq_cst(true);
     poll_pending(first_run.as_mut());
     assert!(
-        wake.0.load(Ordering::SeqCst) > 0,
+        wake.0.load_seq_cst() > 0,
         "releasing H wakes the other eligible session"
     );
     poll_pending(second_run.as_mut());
@@ -1698,11 +1670,11 @@ fn test_terminal_subscription_does_not_stop_other_session() {
     let called = Arc::new(AtomicUsize::new(0));
     let seen = called.clone();
     let mut healthy = Box::pin(second.run(move |_| {
-        seen.fetch_add(1, Ordering::SeqCst);
+        seen.seq_cst().fetch_add(1);
         async { Ok(()) }
     }));
     poll_pending(healthy.as_mut());
-    assert_eq!(called.load(Ordering::SeqCst), 1);
+    assert_eq!(called.load_seq_cst(), 1);
 }
 
 /// Decode rejection uses settlement ownership directly and consumes no handler
@@ -1762,14 +1734,14 @@ fn test_decode_rejection_runs_while_handler_capacity_is_full() {
     let calls = Arc::new(AtomicUsize::new(0));
     let seen = calls.clone();
     let mut run = Box::pin(sub.run(move |_| {
-        seen.fetch_add(1, Ordering::SeqCst);
+        seen.seq_cst().fetch_add(1);
         async {
             std::future::pending::<()>().await;
             Ok(())
         }
     }));
     poll_pending(run.as_mut());
-    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(calls.load_seq_cst(), 1);
     let attempts = probe
         .attempts
         .lock()
@@ -1802,31 +1774,31 @@ fn test_resume_after_terminal_failure_finishes_owned_handlers_and_closes() {
         let value = *delivery.payload();
         async move {
             std::future::poll_fn(|_| {
-                if gate.load(Ordering::SeqCst) || value == 2 {
+                if gate.load_seq_cst() || value == 2 {
                     Poll::Ready(())
                 } else {
                     Poll::Pending
                 }
             })
             .await;
-            done.fetch_add(1, Ordering::SeqCst);
+            done.seq_cst().fetch_add(1);
             Ok(())
         }
     }));
     poll_pending(run.as_mut());
     drop(run);
     assert!(sub.terminal_failure().is_some());
-    gate.store(true, Ordering::SeqCst);
+    gate.store_seq_cst(true);
     assert!(matches!(
         block_on(sub.run(|_| async { panic!("resume must keep existing handler") })),
         Err(ReceiveError::Stopped(_))
     ));
     assert_eq!(
-        done.load(Ordering::SeqCst),
+        done.load_seq_cst(),
         2,
         "terminal cancellation must preserve cleanup work for resume"
     );
-    assert_eq!(probe.closes.load(Ordering::SeqCst), 1);
+    assert_eq!(probe.closes.load_seq_cst(), 1);
 }
 
 /// Timer failures at either boundary stop with their original source and no
@@ -1950,7 +1922,7 @@ fn test_metrics_clock_failure_does_not_stop_async_subscription_or_emit_diagnosti
     }
     impl Timer for SwitchingTimer {
         fn clock(&self) -> &dyn MonotonicClock {
-            if self.switched.load(Ordering::SeqCst) {
+            if self.switched.load_seq_cst() {
                 &self.foreign
             } else {
                 &self.normal
@@ -1996,7 +1968,7 @@ fn test_metrics_clock_failure_does_not_stop_async_subscription_or_emit_diagnosti
                 Diagnostic::InternalFailure { origin, .. }
                     if origin.as_ref() == "delivery_metrics_clock"
             ) {
-                let count = observed.fetch_add(1, Ordering::SeqCst);
+                let count = observed.seq_cst().fetch_add(1);
                 // Bound recursion deliberately: failure is an assertion,
                 // never a stack overflow.
                 if count < 3 {
@@ -2016,13 +1988,13 @@ fn test_metrics_clock_failure_does_not_stop_async_subscription_or_emit_diagnosti
                 }
             }
         });
-        timer.switched.store(true, Ordering::SeqCst);
+        timer.switched.store_seq_cst(true);
         let snapshot = if through_handle {
             sub.delivery_metrics().metrics
         } else {
             bus.delivery_metrics()
         };
-        assert_eq!(callbacks.load(Ordering::SeqCst), 0, "metrics sampling is read-only");
+        assert_eq!(callbacks.load_seq_cst(), 0, "metrics sampling is read-only");
         assert!(nested_snapshots.lock().expect("snapshot mutex").is_empty());
         assert_eq!(snapshot.running_handlers, 1);
         assert_eq!(snapshot.oldest_owned_age, None);
@@ -2091,7 +2063,7 @@ fn test_decode_rejection_waits_for_same_key_predecessor_and_blocks_successor() {
         ));
     }
     enqueue(&fake, sub.id(), 4, "other");
-    probe.reject_failures.store(1, Ordering::SeqCst);
+    probe.reject_failures.store_seq_cst(1);
     let gate = Arc::new(AtomicBool::new(false));
     let handler_gate = gate.clone();
     let calls = Arc::new(Mutex::new(Vec::new()));
@@ -2104,7 +2076,7 @@ fn test_decode_rejection_waits_for_same_key_predecessor_and_blocks_successor() {
             .push(*delivery.payload());
         async move {
             std::future::poll_fn(|_| {
-                if gate.load(Ordering::SeqCst) {
+                if gate.load_seq_cst() {
                     Poll::Ready(())
                 } else {
                     Poll::Pending
@@ -2126,7 +2098,7 @@ fn test_decode_rejection_waits_for_same_key_predecessor_and_blocks_successor() {
     );
     let pending = bus.delivery_metrics();
     assert_eq!((pending.running_handlers, pending.queued, pending.settling), (1, 3, 0));
-    gate.store(true, Ordering::SeqCst);
+    gate.store_seq_cst(true);
     poll_pending(run.as_mut());
     assert_eq!(
         *calls.lock().expect("handler call log mutex must not be poisoned"),

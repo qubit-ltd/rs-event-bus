@@ -8,6 +8,8 @@
 //! Regression tests for asynchronous shutdown mode escalation.
 mod support;
 
+use qubit_atomic::atomic::primitive::AtomicBool;
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::future::Future;
 use std::future::pending;
 use std::future::poll_fn;
@@ -17,9 +19,6 @@ use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::Weak;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::task::Context;
 use std::task::Poll;
 use std::task::RawWaker;
@@ -90,7 +89,7 @@ struct WakerReentryProbe {
 
 impl WakerReentryProbe {
     fn invoke(&self) {
-        self.callbacks.fetch_add(1, Ordering::SeqCst);
+        self.callbacks.seq_cst().fetch_add(1);
         let mut nested = Box::pin(self.bus.shutdown(ShutdownMode::Immediate));
         let result = nested
             .as_mut()
@@ -114,7 +113,7 @@ unsafe fn clone_reentry_probe(pointer: *const ()) -> RawWaker {
 unsafe fn drop_reentry_probe(pointer: *const ()) {
     // SAFETY: This raw waker owns one Arc reference.
     let probe = unsafe { &*pointer.cast::<WakerReentryProbe>() };
-    if matches!(probe.edge, CallbackEdge::Drop) && probe.armed.load(Ordering::SeqCst) {
+    if matches!(probe.edge, CallbackEdge::Drop) && probe.armed.load_seq_cst() {
         probe.invoke();
     }
     // SAFETY: Consume the Arc reference owned by this raw waker.
@@ -189,7 +188,7 @@ impl MonotonicClock for ReenterOnSampleClock {
     }
 
     fn now(&self) -> MonotonicInstant {
-        if self.samples.fetch_add(1, Ordering::SeqCst) == self.reenter_on_sample {
+        if self.samples.seq_cst().fetch_add(1) == self.reenter_on_sample {
             self.clock
                 .advance(self.elapsed_before_provider_sample)
                 .expect("advance clock during reentrant sample");
@@ -227,7 +226,7 @@ impl Timer for ReenterOnAtTimer {
     }
 
     fn at(&self, deadline: MonotonicInstant) -> Result<TimerFuture, TimeError> {
-        if !self.reentered.swap(true, Ordering::SeqCst) {
+        if !self.reentered.seq_cst().swap(true) {
             let bus = self.bus.lock().expect("bus lock").clone().expect("bus installed");
             let mut reentrant = Box::pin(bus.shutdown(ShutdownMode::Immediate));
             let result = reentrant
@@ -435,7 +434,7 @@ fn test_graceful_first_deadline_sample_reenters_without_self_wait() {
     );
     assert_eq!(
         1,
-        clock_probe.samples.load(Ordering::SeqCst),
+        clock_probe.samples.load_seq_cst(),
         "callback ran at the first deadline sample"
     );
     *bus_slot.lock().expect("bus lock") = None;
@@ -533,7 +532,7 @@ struct ReenterOnWake {
     subscription: Arc<Mutex<Option<Weak<qubit_event_bus::AsyncSubscription<u32>>>>>,
     run_observed: SubscriptionRunObservation,
     handler_calls: Arc<AtomicUsize>,
-    used: std::sync::atomic::AtomicBool,
+    used: qubit_atomic::atomic::primitive::AtomicBool,
 }
 
 impl Wake for ReenterOnWake {
@@ -542,7 +541,7 @@ impl Wake for ReenterOnWake {
     }
 
     fn wake_by_ref(self: &Arc<Self>) {
-        if self.used.swap(true, Ordering::SeqCst) {
+        if self.used.seq_cst().swap(true) {
             return;
         }
         let Some(bus) = self.bus.lock().expect("bus lock").clone() else {
@@ -563,7 +562,7 @@ impl Wake for ReenterOnWake {
         if let Some(subscription) = subscription {
             let handler_calls = self.handler_calls.clone();
             let mut nested = Box::pin(subscription.run(move |_| {
-                handler_calls.fetch_add(1, Ordering::SeqCst);
+                handler_calls.seq_cst().fetch_add(1);
                 async { Ok::<(), qubit_event_bus::DeliveryError>(()) }
             }));
             let result = nested.as_mut().poll(&mut Context::from_waker(Waker::noop()));
@@ -574,11 +573,11 @@ impl Wake for ReenterOnWake {
 
 impl Wake for WakeCounter {
     fn wake(self: Arc<Self>) {
-        self.0.fetch_add(1, Ordering::SeqCst);
+        self.0.seq_cst().fetch_add(1);
     }
 
     fn wake_by_ref(self: &Arc<Self>) {
-        self.0.fetch_add(1, Ordering::SeqCst);
+        self.0.seq_cst().fetch_add(1);
     }
 }
 
@@ -621,7 +620,7 @@ fn provider_shutdown_bus() -> (AsyncEventBus, Arc<ShutdownGateSpi>) {
 }
 
 fn assert_waker_probe_rejected(probe: &WakerReentryProbe) {
-    assert!(probe.callbacks.load(Ordering::SeqCst) > 0, "probe callback ran");
+    assert!(probe.callbacks.load_seq_cst() > 0, "probe callback ran");
     assert!(matches!(
         probe.observation.lock().expect("observation").as_ref(),
         Some(Poll::Ready(Err(ShutdownError::Lifecycle(
@@ -639,7 +638,7 @@ fn run_provider_wait_waker_probe(edge: CallbackEdge, replace: bool, cancel: bool
     if replace {
         assert!(graceful.as_mut().poll(&mut Context::from_waker(&waker)).is_pending());
         drop(waker);
-        probe.armed.store(true, Ordering::SeqCst);
+        probe.armed.store_seq_cst(true);
         let replacement_poll = graceful.as_mut().poll(&mut Context::from_waker(Waker::noop()));
         assert_waker_probe_rejected(&probe);
         assert!(
@@ -649,7 +648,7 @@ fn run_provider_wait_waker_probe(edge: CallbackEdge, replace: bool, cancel: bool
     } else if cancel {
         assert!(graceful.as_mut().poll(&mut Context::from_waker(&waker)).is_pending());
         drop(waker);
-        probe.armed.store(true, Ordering::SeqCst);
+        probe.armed.store_seq_cst(true);
         drop(graceful);
         assert_waker_probe_rejected(&probe);
         assert!(block_on_shutdown(bus.shutdown(ShutdownMode::Immediate)).is_ok());
@@ -726,7 +725,7 @@ fn run_tracker_wait_waker_probe(edge: CallbackEdge, replace: bool, cancel: bool)
                 .is_pending()
         );
         drop(waker);
-        probe.armed.store(true, Ordering::SeqCst);
+        probe.armed.store_seq_cst(true);
         drop(shutdown.take());
     } else if replace {
         assert!(
@@ -738,7 +737,7 @@ fn run_tracker_wait_waker_probe(edge: CallbackEdge, replace: bool, cancel: bool)
                 .is_pending()
         );
         drop(waker);
-        probe.armed.store(true, Ordering::SeqCst);
+        probe.armed.store_seq_cst(true);
         assert!(
             shutdown
                 .as_mut()
@@ -760,11 +759,7 @@ fn run_tracker_wait_waker_probe(edge: CallbackEdge, replace: bool, cancel: bool)
     assert_waker_probe_rejected(&probe);
 
     if !cancel {
-        assert_eq!(
-            0,
-            shutdown_calls.load(Ordering::SeqCst),
-            "leader remains at tracker gate"
-        );
+        assert_eq!(0, shutdown_calls.load_seq_cst(), "leader remains at tracker gate");
         assert!(
             shutdown
                 .as_mut()
@@ -774,7 +769,7 @@ fn run_tracker_wait_waker_probe(edge: CallbackEdge, replace: bool, cancel: bool)
                 .is_pending()
         );
     }
-    released.store(true, Ordering::SeqCst);
+    released.store_seq_cst(true);
     if let Some(waker) = publish_waker.lock().expect("publish waker").take() {
         waker.wake();
     }
@@ -838,7 +833,7 @@ fn run_upgrade_wait_waker_probe(edge: CallbackEdge, replace: bool, cancel: bool)
                 .is_pending()
         );
         drop(waker);
-        probe.armed.store(true, Ordering::SeqCst);
+        probe.armed.store_seq_cst(true);
         drop(follower.take());
     } else if replace {
         assert!(
@@ -850,7 +845,7 @@ fn run_upgrade_wait_waker_probe(edge: CallbackEdge, replace: bool, cancel: bool)
                 .is_pending()
         );
         drop(waker);
-        probe.armed.store(true, Ordering::SeqCst);
+        probe.armed.store_seq_cst(true);
         assert!(
             follower
                 .as_mut()
@@ -990,7 +985,7 @@ fn test_immediate_shutdown_escalates_active_graceful_provider_call() {
         "immediate shutdown should wait while escalating the active provider call",
     );
     assert!(
-        counter.0.load(Ordering::SeqCst) > 0,
+        counter.0.load_seq_cst() > 0,
         "escalating shutdown should wake the graceful shutdown task",
     );
     let Poll::Ready(Ok(graceful_report)) = graceful.as_mut().poll(&mut Context::from_waker(&waker)) else {
@@ -1033,7 +1028,7 @@ fn test_immediate_escalation_wake_rejects_same_bus_shutdown() {
         subscription: Arc::new(Mutex::new(None)),
         run_observed: Arc::new(Mutex::new(None)),
         handler_calls: Arc::new(AtomicUsize::new(0)),
-        used: std::sync::atomic::AtomicBool::new(false),
+        used: qubit_atomic::atomic::primitive::AtomicBool::new(false),
     }));
 
     let mut graceful = Box::pin(bus.shutdown(ShutdownMode::Graceful {
@@ -1110,7 +1105,7 @@ fn test_subscription_stop_wake_rejects_same_bus_shutdown() {
         subscription: subscription_slot.clone(),
         run_observed: run_observed.clone(),
         handler_calls: handler_calls.clone(),
-        used: std::sync::atomic::AtomicBool::new(false),
+        used: qubit_atomic::atomic::primitive::AtomicBool::new(false),
     });
     let waker = Waker::from(reenter.clone());
     let mut runner = Box::pin(subscription.run(|_| async { Ok(()) }));
@@ -1118,7 +1113,7 @@ fn test_subscription_stop_wake_rejects_same_bus_shutdown() {
 
     // Ignore initialization wakes, then let shutdown's stop signal invoke this
     // waker.
-    reenter.used.store(false, Ordering::SeqCst);
+    reenter.used.store_seq_cst(false);
     *bus_slot.lock().expect("bus slot") = Some(bus.clone());
     *subscription_slot.lock().expect("subscription slot") = Some(Arc::downgrade(&subscription));
 
@@ -1147,7 +1142,7 @@ fn test_subscription_stop_wake_rejects_same_bus_shutdown() {
         "nested run must be rejected during stop wake: {:?}",
         run_observed.lock().expect("run observation")
     );
-    assert_eq!(handler_calls.load(Ordering::SeqCst), 0, "nested handler must not run");
+    assert_eq!(handler_calls.load_seq_cst(), 0, "nested handler must not run");
 
     assert!(runner.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_ready());
     let Poll::Ready(Ok(report)) = shutdown.as_mut().poll(&mut Context::from_waker(Waker::noop())) else {
@@ -1168,7 +1163,7 @@ fn test_cancelled_run_lease_return_wake_rejects_same_bus_shutdown() {
         subscription: Arc::new(Mutex::new(None)),
         run_observed: Arc::new(Mutex::new(None)),
         handler_calls: Arc::new(AtomicUsize::new(0)),
-        used: std::sync::atomic::AtomicBool::new(false),
+        used: qubit_atomic::atomic::primitive::AtomicBool::new(false),
     });
     let bus = AsyncEventBus::from_spi(
         ProviderId::new("cancelled-run-lease-wake").expect("provider ID"),
@@ -1202,10 +1197,10 @@ fn test_cancelled_run_lease_return_wake_rejects_same_bus_shutdown() {
         "provider shutdown must wait for the lease"
     );
 
-    reenter.used.store(false, Ordering::SeqCst);
+    reenter.used.store_seq_cst(false);
     drop(run);
     assert!(
-        reenter.used.load(Ordering::SeqCst),
+        reenter.used.load_seq_cst(),
         "lease return must synchronously wake the shutdown waiter"
     );
     assert!(
@@ -1264,10 +1259,10 @@ fn test_dropping_subscription_during_shutdown_takeover_rejects_same_bus_shutdown
         let started = started_for_handler.clone();
         let polls = polls_for_handler.clone();
         async move {
-            started.store(true, Ordering::SeqCst);
+            started.store_seq_cst(true);
             poll_fn(move |_| {
-                polls.fetch_add(1, Ordering::SeqCst);
-                if gate.load(Ordering::SeqCst) {
+                polls.seq_cst().fetch_add(1);
+                if gate.load_seq_cst() {
                     Poll::Ready(Ok(()))
                 } else {
                     Poll::Pending
@@ -1278,15 +1273,12 @@ fn test_dropping_subscription_during_shutdown_takeover_rejects_same_bus_shutdown
     }));
     for _ in 0..100 {
         let _ = run.as_mut().poll(&mut Context::from_waker(Waker::noop()));
-        if started.load(Ordering::SeqCst) {
+        if started.load_seq_cst() {
             break;
         }
         std::thread::sleep(Duration::from_millis(1));
     }
-    assert!(
-        started.load(Ordering::SeqCst),
-        "handler must start before shutdown takeover"
-    );
+    assert!(started.load_seq_cst(), "handler must start before shutdown takeover");
     drop(run);
 
     let reenter = Arc::new(ReenterOnWake {
@@ -1301,7 +1293,7 @@ fn test_dropping_subscription_during_shutdown_takeover_rejects_same_bus_shutdown
     let mut shutdown = Box::pin(bus.shutdown(ShutdownMode::Immediate));
     assert!(shutdown.as_mut().poll(&mut Context::from_waker(&waker)).is_pending());
     assert!(
-        handler_polls.load(Ordering::SeqCst) >= 2,
+        handler_polls.load_seq_cst() >= 2,
         "shutdown must repoll the active handler"
     );
     assert_eq!(0, provider.close_call_count(), "shutdown waits for the active handler");
@@ -1310,13 +1302,13 @@ fn test_dropping_subscription_during_shutdown_takeover_rejects_same_bus_shutdown
         "the probe bus is not installed during takeover"
     );
     *bus_slot.lock().unwrap() = Some(bus.clone());
-    reenter.used.store(false, Ordering::SeqCst);
+    reenter.used.store_seq_cst(false);
     assert!(shutdown.as_mut().poll(&mut Context::from_waker(&waker)).is_pending());
     *observed.lock().unwrap() = None;
-    reenter.used.store(false, Ordering::SeqCst);
+    reenter.used.store_seq_cst(false);
     drop(subscription);
     assert!(
-        reenter.used.load(Ordering::SeqCst),
+        reenter.used.load_seq_cst(),
         "subscription stop must wake the takeover waker"
     );
 
@@ -1331,7 +1323,7 @@ fn test_dropping_subscription_during_shutdown_takeover_rejects_same_bus_shutdown
         observed.lock().unwrap()
     );
 
-    gate.store(true, Ordering::SeqCst);
+    gate.store_seq_cst(true);
     let mut result = Poll::Pending;
     for _ in 0..100 {
         result = shutdown.as_mut().poll(&mut Context::from_waker(Waker::noop()));
@@ -1378,7 +1370,7 @@ fn test_tracker_wake_rejects_same_bus_shutdown_when_disposing_subscription() {
     let a_started = Arc::new(AtomicBool::new(false));
     let a_started_for_handler = a_started.clone();
     let mut run_a = Box::pin(sub_a.run(move |_| {
-        a_started_for_handler.store(true, Ordering::SeqCst);
+        a_started_for_handler.store_seq_cst(true);
         pending::<Result<(), qubit_event_bus::DeliveryError>>()
     }));
     for _ in 0..8 {
@@ -1388,11 +1380,11 @@ fn test_tracker_wake_rejects_same_bus_shutdown_when_disposing_subscription() {
                 .poll(&mut Context::from_waker(Waker::noop()))
                 .is_pending()
         );
-        if a_started.load(Ordering::SeqCst) {
+        if a_started.load_seq_cst() {
             break;
         }
     }
-    assert!(a_started.load(Ordering::SeqCst), "A's handler has started");
+    assert!(a_started.load_seq_cst(), "A's handler has started");
     drop(run_a);
     let mut run_b = Box::pin(sub_b.run(|_| pending::<Result<(), qubit_event_bus::DeliveryError>>()));
     assert!(
@@ -1410,17 +1402,17 @@ fn test_tracker_wake_rejects_same_bus_shutdown_when_disposing_subscription() {
         subscription: Arc::new(Mutex::new(None)),
         run_observed: Arc::new(Mutex::new(None)),
         handler_calls: Arc::new(AtomicUsize::new(0)),
-        used: std::sync::atomic::AtomicBool::new(false),
+        used: qubit_atomic::atomic::primitive::AtomicBool::new(false),
     });
     let waker = Waker::from(reenter.clone());
     let mut waiting = Box::pin(bus.wait_for_received_deliveries(&topic_a, None));
     assert!(waiting.as_mut().poll(&mut Context::from_waker(&waker)).is_pending());
-    reenter.used.store(false, Ordering::SeqCst);
+    reenter.used.store_seq_cst(false);
     *observed.lock().unwrap() = None;
 
     drop(sub_a);
     assert!(
-        reenter.used.load(Ordering::SeqCst),
+        reenter.used.load_seq_cst(),
         "disposing A wakes the topic waiter synchronously"
     );
     assert!(matches!(
@@ -1454,34 +1446,30 @@ fn test_topic_idle_wait_waker_cancel_drop_rejects_same_bus_shutdown() {
     let handler_started = Arc::new(AtomicBool::new(false));
     let handler_started_for_handler = handler_started.clone();
     let mut run = Box::pin(subscription.run(move |_| {
-        handler_started_for_handler.store(true, Ordering::SeqCst);
+        handler_started_for_handler.store_seq_cst(true);
         pending::<Result<(), qubit_event_bus::DeliveryError>>()
     }));
     for _ in 0..8 {
         assert!(run.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending());
-        if handler_started.load(Ordering::SeqCst) {
+        if handler_started.load_seq_cst() {
             break;
         }
     }
-    assert!(handler_started.load(Ordering::SeqCst), "handler is pending");
+    assert!(handler_started.load_seq_cst(), "handler is pending");
 
     let (waker, probe) = reentry_probe_waker(bus.clone(), CallbackEdge::Drop);
     let mut waiting = Box::pin(bus.wait_for_received_deliveries(&topic, None));
     assert!(waiting.as_mut().poll(&mut Context::from_waker(&waker)).is_pending());
-    assert_eq!(
-        probe.callbacks.load(Ordering::SeqCst),
-        0,
-        "signal retains the registered waker"
-    );
+    assert_eq!(probe.callbacks.load_seq_cst(), 0, "signal retains the registered waker");
     drop(waker);
     assert_eq!(
-        probe.callbacks.load(Ordering::SeqCst),
+        probe.callbacks.load_seq_cst(),
         0,
         "caller waker is not armed during its drop"
     );
-    probe.armed.store(true, Ordering::SeqCst);
+    probe.armed.store_seq_cst(true);
     assert_eq!(
-        probe.callbacks.load(Ordering::SeqCst),
+        probe.callbacks.load_seq_cst(),
         0,
         "registered waker remains in the signal"
     );
@@ -1529,16 +1517,16 @@ fn test_topic_idle_wait_timer_cancel_drop_rejects_same_bus_shutdown() {
     let handler_started = Arc::new(AtomicBool::new(false));
     let handler_started_for_handler = handler_started.clone();
     let mut run = Box::pin(subscription.run(move |_| {
-        handler_started_for_handler.store(true, Ordering::SeqCst);
+        handler_started_for_handler.store_seq_cst(true);
         pending::<Result<(), qubit_event_bus::DeliveryError>>()
     }));
     for _ in 0..8 {
         assert!(run.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending());
-        if handler_started.load(Ordering::SeqCst) {
+        if handler_started.load_seq_cst() {
             break;
         }
     }
-    assert!(handler_started.load(Ordering::SeqCst), "handler is pending");
+    assert!(handler_started.load_seq_cst(), "handler is pending");
 
     let mut waiting = Box::pin(bus.wait_for_received_deliveries(&topic, Some(Duration::from_secs(1))));
     assert!(
@@ -1620,14 +1608,14 @@ fn test_scheduler_wake_rejects_same_bus_shutdown_when_cancelling_runner() {
         subscription: subscription_slot,
         run_observed,
         handler_calls: handler_calls.clone(),
-        used: std::sync::atomic::AtomicBool::new(false),
+        used: qubit_atomic::atomic::primitive::AtomicBool::new(false),
     });
     *bus_slot.lock().unwrap() = Some(bus.clone());
     let handler_calls_for_b = handler_calls.clone();
     let mut run_b = Box::pin(sub_b.run(move |_| {
         let handler_calls = handler_calls_for_b.clone();
         async move {
-            handler_calls.fetch_add(1, Ordering::SeqCst);
+            handler_calls.seq_cst().fetch_add(1);
             Ok(())
         }
     }));
@@ -1637,17 +1625,13 @@ fn test_scheduler_wake_rejects_same_bus_shutdown_when_cancelling_runner() {
             .poll(&mut Context::from_waker(&Waker::from(reenter.clone())))
             .is_pending()
     );
-    assert_eq!(
-        handler_calls.load(Ordering::SeqCst),
-        0,
-        "A retains the only delivery slot"
-    );
-    reenter.used.store(false, Ordering::SeqCst);
+    assert_eq!(handler_calls.load_seq_cst(), 0, "A retains the only delivery slot");
+    reenter.used.store_seq_cst(false);
     *observed.lock().unwrap() = None;
 
     drop(run_a);
     assert!(
-        reenter.used.load(Ordering::SeqCst),
+        reenter.used.load_seq_cst(),
         "releasing A's delivery synchronously wakes B"
     );
     assert!(matches!(
@@ -1662,7 +1646,7 @@ fn test_scheduler_wake_rejects_same_bus_shutdown_when_cancelling_runner() {
             break;
         }
     }
-    assert_eq!(handler_calls.load(Ordering::SeqCst), 1, "B handles its queued message");
+    assert_eq!(handler_calls.load_seq_cst(), 1, "B handles its queued message");
     drop(run_b);
     drop(sub_a);
     assert!(block_on_shutdown(bus.shutdown(ShutdownMode::Immediate)).is_ok());
@@ -1704,7 +1688,7 @@ fn test_scheduler_wake_rejects_same_bus_shutdown_when_dropping_paused_subscripti
     let a_started = Arc::new(AtomicBool::new(false));
     let a_started_for_handler = a_started.clone();
     let mut run_a = Box::pin(sub_a.run(move |_| {
-        a_started_for_handler.store(true, Ordering::SeqCst);
+        a_started_for_handler.store_seq_cst(true);
         pending::<Result<(), qubit_event_bus::DeliveryError>>()
     }));
     for _ in 0..8 {
@@ -1714,11 +1698,11 @@ fn test_scheduler_wake_rejects_same_bus_shutdown_when_dropping_paused_subscripti
                 .poll(&mut Context::from_waker(Waker::noop()))
                 .is_pending()
         );
-        if a_started.load(Ordering::SeqCst) {
+        if a_started.load_seq_cst() {
             break;
         }
     }
-    assert!(a_started.load(Ordering::SeqCst), "A's handler has started");
+    assert!(a_started.load_seq_cst(), "A's handler has started");
     drop(run_a);
     assert_eq!(
         sub_a.run_state(),
@@ -1745,13 +1729,13 @@ fn test_scheduler_wake_rejects_same_bus_shutdown_when_dropping_paused_subscripti
         subscription: subscription_slot,
         run_observed,
         handler_calls: handler_calls.clone(),
-        used: std::sync::atomic::AtomicBool::new(false),
+        used: qubit_atomic::atomic::primitive::AtomicBool::new(false),
     });
     let handler_calls_for_b = handler_calls.clone();
     let mut run_b = Box::pin(sub_b.run(move |_| {
         let handler_calls = handler_calls_for_b.clone();
         async move {
-            handler_calls.fetch_add(1, Ordering::SeqCst);
+            handler_calls.seq_cst().fetch_add(1);
             Ok(())
         }
     }));
@@ -1761,19 +1745,12 @@ fn test_scheduler_wake_rejects_same_bus_shutdown_when_dropping_paused_subscripti
             .poll(&mut Context::from_waker(&Waker::from(reenter.clone())))
             .is_pending()
     );
-    assert_eq!(
-        handler_calls.load(Ordering::SeqCst),
-        0,
-        "A retains the only delivery slot"
-    );
-    reenter.used.store(false, Ordering::SeqCst);
+    assert_eq!(handler_calls.load_seq_cst(), 0, "A retains the only delivery slot");
+    reenter.used.store_seq_cst(false);
     *observed.lock().unwrap() = None;
 
     drop(sub_a);
-    assert!(
-        reenter.used.load(Ordering::SeqCst),
-        "disposing paused A wakes B synchronously"
-    );
+    assert!(reenter.used.load_seq_cst(), "disposing paused A wakes B synchronously");
     assert!(matches!(
         observed.lock().unwrap().as_ref(),
         Some(Poll::Ready(Err(ShutdownError::Lifecycle(
@@ -1785,11 +1762,7 @@ fn test_scheduler_wake_rejects_same_bus_shutdown_when_dropping_paused_subscripti
             break;
         }
     }
-    assert_eq!(
-        handler_calls.load(Ordering::SeqCst),
-        1,
-        "B handles its queued message once"
-    );
+    assert_eq!(handler_calls.load_seq_cst(), 1, "B handles its queued message once");
     drop(run_b);
     assert!(block_on_shutdown(bus.shutdown(ShutdownMode::Immediate)).is_ok());
     *bus_slot.lock().unwrap() = None;
@@ -1797,7 +1770,7 @@ fn test_scheduler_wake_rejects_same_bus_shutdown_when_dropping_paused_subscripti
 
 struct PublishGateSpi {
     inner: FakeAsyncEventBusSpi,
-    released: Arc<std::sync::atomic::AtomicBool>,
+    released: Arc<qubit_atomic::atomic::primitive::AtomicBool>,
     publish_waker: Arc<Mutex<Option<Waker>>>,
     shutdown_calls: Arc<AtomicUsize>,
 }
@@ -1811,7 +1784,7 @@ impl AsyncEventBusSpi for PublishGateSpi {
         let released = self.released.clone();
         let publish_waker = self.publish_waker.clone();
         Box::pin(poll_fn(move |cx| {
-            if released.load(Ordering::SeqCst) {
+            if released.load_seq_cst() {
                 Poll::Ready(Ok(PublishAcknowledgement::DroppedByInterceptor))
             } else {
                 *publish_waker.lock().expect("publish waker") = Some(cx.waker().clone());
@@ -1828,14 +1801,14 @@ impl AsyncEventBusSpi for PublishGateSpi {
     }
 
     fn shutdown<'a>(&'a self, _: ShutdownMode) -> SpiFuture<'a, Result<SpiShutdownOutcome, SpiError>> {
-        self.shutdown_calls.fetch_add(1, Ordering::SeqCst);
+        self.shutdown_calls.seq_cst().fetch_add(1);
         Box::pin(async { Ok(SpiShutdownOutcome::Complete) })
     }
 }
 
 #[test]
 fn test_publish_completion_wake_rejects_same_bus_shutdown() {
-    let released = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let released = Arc::new(qubit_atomic::atomic::primitive::AtomicBool::new(false));
     let publish_waker = Arc::new(Mutex::new(None));
     let shutdown_calls = Arc::new(AtomicUsize::new(0));
     let provider = Arc::new(PublishGateSpi {
@@ -1854,7 +1827,7 @@ fn test_publish_completion_wake_rejects_same_bus_shutdown() {
         subscription: Arc::new(Mutex::new(None)),
         run_observed: Arc::new(Mutex::new(None)),
         handler_calls: Arc::new(AtomicUsize::new(0)),
-        used: std::sync::atomic::AtomicBool::new(false),
+        used: qubit_atomic::atomic::primitive::AtomicBool::new(false),
     });
     let waker = Waker::from(reenter.clone());
     let topic = Topic::<u32>::new("publish-finish-wake").expect("topic");
@@ -1869,13 +1842,9 @@ fn test_publish_completion_wake_rejects_same_bus_shutdown() {
 
     let mut shutdown = Box::pin(bus.shutdown(ShutdownMode::Immediate));
     assert!(shutdown.as_mut().poll(&mut Context::from_waker(&waker)).is_pending());
-    assert_eq!(
-        shutdown_calls.load(Ordering::SeqCst),
-        0,
-        "leader must wait for active publish"
-    );
+    assert_eq!(shutdown_calls.load_seq_cst(), 0, "leader must wait for active publish");
 
-    released.store(true, Ordering::SeqCst);
+    released.store_seq_cst(true);
     publish_waker
         .lock()
         .expect("publish waker")
@@ -1899,13 +1868,13 @@ fn test_publish_completion_wake_rejects_same_bus_shutdown() {
         panic!("outer shutdown must complete after publish releases its lease");
     };
     assert_eq!(report.outcome, SpiShutdownOutcome::Complete);
-    assert_eq!(shutdown_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(shutdown_calls.load_seq_cst(), 1);
     *bus_slot.lock().expect("bus slot") = None;
 }
 
 struct DropReenterSpi {
     bus: Arc<Mutex<Option<AsyncEventBus>>>,
-    rejected: Arc<std::sync::atomic::AtomicBool>,
+    rejected: Arc<qubit_atomic::atomic::primitive::AtomicBool>,
     capabilities: EventBusCapabilities,
 }
 
@@ -1945,7 +1914,7 @@ impl AsyncEventBusSpi for DropReenterSpi {
 
 struct ReenterOnDrop {
     bus: Arc<Mutex<Option<AsyncEventBus>>>,
-    rejected: Arc<std::sync::atomic::AtomicBool>,
+    rejected: Arc<qubit_atomic::atomic::primitive::AtomicBool>,
 }
 
 impl Future for ReenterOnDrop {
@@ -1961,21 +1930,18 @@ impl Drop for ReenterOnDrop {
         let Some(bus) = bus else { return };
         let mut nested = Box::pin(bus.shutdown(ShutdownMode::Immediate));
         let result = nested.as_mut().poll(&mut Context::from_waker(Waker::noop()));
-        self.rejected.store(
-            matches!(
-                result,
-                Poll::Ready(Err(qubit_event_bus::error::ShutdownError::Lifecycle(
-                    LifecycleError::WouldDeadlock { operation: "shutdown" }
-                )))
-            ),
-            Ordering::SeqCst,
-        );
+        self.rejected.store_seq_cst(matches!(
+            result,
+            Poll::Ready(Err(qubit_event_bus::error::ShutdownError::Lifecycle(
+                LifecycleError::WouldDeadlock { operation: "shutdown" }
+            )))
+        ));
     }
 }
 
 #[test]
 fn test_graceful_cancelled_spi_future_drop_rejects_same_bus_shutdown() {
-    let rejected = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let rejected = Arc::new(qubit_atomic::atomic::primitive::AtomicBool::new(false));
     let slot = Arc::new(Mutex::new(None));
     let provider = Arc::new(DropReenterSpi {
         bus: slot.clone(),
@@ -2007,7 +1973,7 @@ fn test_graceful_cancelled_spi_future_drop_rejects_same_bus_shutdown() {
     );
     drop(graceful);
     assert!(
-        rejected.load(Ordering::SeqCst),
+        rejected.load_seq_cst(),
         "same-bus shutdown from cancelled future Drop is rejected"
     );
 
@@ -2016,7 +1982,7 @@ fn test_graceful_cancelled_spi_future_drop_rejects_same_bus_shutdown() {
 
 fn drop_reenter_bus(
     slot: Arc<Mutex<Option<AsyncEventBus>>>,
-    rejected: Arc<std::sync::atomic::AtomicBool>,
+    rejected: Arc<qubit_atomic::atomic::primitive::AtomicBool>,
     clock: &ManualMonotonicClock,
 ) -> AsyncEventBus {
     let provider = Arc::new(DropReenterSpi {
@@ -2049,7 +2015,7 @@ fn drop_reenter_bus(
 fn test_graceful_timeout_cancelled_spi_future_drop_rejects_same_bus_shutdown() {
     let clock = ManualMonotonicClock::new();
     let slot = Arc::new(Mutex::new(None));
-    let rejected = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let rejected = Arc::new(qubit_atomic::atomic::primitive::AtomicBool::new(false));
     let bus = drop_reenter_bus(slot, rejected.clone(), &clock);
     let timeout = Duration::from_nanos(17);
     let mut graceful = Box::pin(bus.shutdown(ShutdownMode::Graceful { timeout }));
@@ -2066,7 +2032,7 @@ fn test_graceful_timeout_cancelled_spi_future_drop_rejects_same_bus_shutdown() {
         Poll::Ready(Err(ShutdownError::TimedOut { timeout: elapsed })) if elapsed == timeout
     ));
     assert!(
-        rejected.load(Ordering::SeqCst),
+        rejected.load_seq_cst(),
         "timeout cancellation Drop rejects same-bus shutdown"
     );
     assert!(block_on_shutdown(bus.shutdown(ShutdownMode::Immediate)).is_ok());
@@ -2076,7 +2042,7 @@ fn test_graceful_timeout_cancelled_spi_future_drop_rejects_same_bus_shutdown() {
 fn test_immediate_upgrade_cancelled_spi_future_drop_rejects_same_bus_shutdown() {
     let clock = ManualMonotonicClock::new();
     let slot = Arc::new(Mutex::new(None));
-    let rejected = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let rejected = Arc::new(qubit_atomic::atomic::primitive::AtomicBool::new(false));
     let bus = drop_reenter_bus(slot, rejected.clone(), &clock);
     let waker = Waker::noop();
     let mut graceful = Box::pin(bus.shutdown(ShutdownMode::Graceful {
@@ -2109,7 +2075,7 @@ fn test_immediate_upgrade_cancelled_spi_future_drop_rejects_same_bus_shutdown() 
         "immediate waiter completes"
     );
     assert!(
-        rejected.load(Ordering::SeqCst),
+        rejected.load_seq_cst(),
         "upgrade cancellation Drop rejects same-bus shutdown"
     );
 }
@@ -2117,7 +2083,7 @@ fn test_immediate_upgrade_cancelled_spi_future_drop_rejects_same_bus_shutdown() 
 struct DropReenterCloseSpi {
     inner: FakeAsyncEventBusSpi,
     bus: Arc<Mutex<Option<AsyncEventBus>>>,
-    rejected: Arc<std::sync::atomic::AtomicBool>,
+    rejected: Arc<qubit_atomic::atomic::primitive::AtomicBool>,
     closes: Arc<AtomicUsize>,
     subscription: Arc<Mutex<Option<Weak<qubit_event_bus::AsyncSubscription<u32>>>>>,
     run_rejected: Arc<Mutex<Option<bool>>>,
@@ -2163,7 +2129,7 @@ impl AsyncEventBusSpi for DropReenterCloseSpi {
 struct DropReenterCloseReceiver {
     inner: Box<dyn AsyncEventSubscriptionSpi>,
     bus: Arc<Mutex<Option<AsyncEventBus>>>,
-    rejected: Arc<std::sync::atomic::AtomicBool>,
+    rejected: Arc<qubit_atomic::atomic::primitive::AtomicBool>,
     closes: Arc<AtomicUsize>,
     subscription: Arc<Mutex<Option<Weak<qubit_event_bus::AsyncSubscription<u32>>>>>,
     run_rejected: Arc<Mutex<Option<bool>>>,
@@ -2182,7 +2148,7 @@ impl AsyncEventSubscriptionSpi for DropReenterCloseReceiver {
         self.inner.settle(token, disposition)
     }
     fn close<'a>(&'a mut self) -> SpiFuture<'a, Result<(), SpiError>> {
-        if self.closes.fetch_add(1, Ordering::SeqCst) == 0 {
+        if self.closes.seq_cst().fetch_add(1) == 0 {
             Box::pin(ReenterOnCloseDrop {
                 bus: self.bus.clone(),
                 rejected: self.rejected.clone(),
@@ -2198,7 +2164,7 @@ impl AsyncEventSubscriptionSpi for DropReenterCloseReceiver {
 
 struct ReenterOnCloseDrop {
     bus: Arc<Mutex<Option<AsyncEventBus>>>,
-    rejected: Arc<std::sync::atomic::AtomicBool>,
+    rejected: Arc<qubit_atomic::atomic::primitive::AtomicBool>,
     subscription: Arc<Mutex<Option<Weak<qubit_event_bus::AsyncSubscription<u32>>>>>,
     run_rejected: Arc<Mutex<Option<bool>>>,
     handler_calls: Arc<AtomicUsize>,
@@ -2217,15 +2183,12 @@ impl Drop for ReenterOnCloseDrop {
         let Some(bus) = bus else { return };
         let mut nested = Box::pin(bus.shutdown(ShutdownMode::Immediate));
         let result = nested.as_mut().poll(&mut Context::from_waker(Waker::noop()));
-        self.rejected.store(
-            matches!(
-                result,
-                Poll::Ready(Err(ShutdownError::Lifecycle(LifecycleError::WouldDeadlock {
-                    operation: "shutdown"
-                })))
-            ),
-            Ordering::SeqCst,
-        );
+        self.rejected.store_seq_cst(matches!(
+            result,
+            Poll::Ready(Err(ShutdownError::Lifecycle(LifecycleError::WouldDeadlock {
+                operation: "shutdown"
+            })))
+        ));
         let subscription = self
             .subscription
             .lock()
@@ -2235,13 +2198,13 @@ impl Drop for ReenterOnCloseDrop {
         if let Some(subscription) = subscription {
             let nested_handler_calls = self.handler_calls.clone();
             let mut nested = Box::pin(subscription.run(move |_| {
-                nested_handler_calls.fetch_add(1, Ordering::SeqCst);
+                nested_handler_calls.seq_cst().fetch_add(1);
                 async { Ok::<(), qubit_event_bus::DeliveryError>(()) }
             }));
             let result = nested.as_mut().poll(&mut Context::from_waker(Waker::noop()));
             *self.run_rejected.lock().expect("run result") = Some(
                 matches!(result, Poll::Ready(Err(ReceiveError::WouldDeadlock)))
-                    && self.handler_calls.load(Ordering::SeqCst) == 0,
+                    && self.handler_calls.load_seq_cst() == 0,
             );
         }
     }
@@ -2251,7 +2214,7 @@ impl Drop for ReenterOnCloseDrop {
 fn test_receiver_close_cancelled_by_graceful_timeout_drop_rejects_same_bus_shutdown() {
     let clock = ManualMonotonicClock::new();
     let slot = Arc::new(Mutex::new(None));
-    let rejected = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let rejected = Arc::new(qubit_atomic::atomic::primitive::AtomicBool::new(false));
     let closes = Arc::new(AtomicUsize::new(0));
     let subscription_slot = Arc::new(Mutex::new(None));
     let run_rejected = Arc::new(Mutex::new(None));
@@ -2293,15 +2256,15 @@ fn test_receiver_close_cancelled_by_graceful_timeout_drop_rejects_same_bus_shutd
         Poll::Ready(Err(ShutdownError::TimedOut { timeout: elapsed })) if elapsed == timeout
     ));
     assert!(
-        rejected.load(Ordering::SeqCst),
+        rejected.load_seq_cst(),
         "cancelled receiver close Drop rejects reentrant shutdown"
     );
     assert_eq!(Some(true), *run_rejected.lock().expect("run result"));
-    assert_eq!(0, handler_calls.load(Ordering::SeqCst));
-    assert_eq!(1, closes.load(Ordering::SeqCst));
+    assert_eq!(0, handler_calls.load_seq_cst());
+    assert_eq!(1, closes.load_seq_cst());
 
     assert!(block_on_shutdown(bus.shutdown(ShutdownMode::Immediate)).is_ok());
-    assert_eq!(2, closes.load(Ordering::SeqCst), "retry closes the retained receiver");
+    assert_eq!(2, closes.load_seq_cst(), "retry closes the retained receiver");
 }
 
 struct ReceiverCloseLeaseReturnFixture {
@@ -2341,7 +2304,7 @@ fn receiver_close_lease_return_fixture(name: &'static str) -> ReceiverCloseLease
         subscription: Arc::new(Mutex::new(Some(Arc::downgrade(&subscription)))),
         run_observed: run_observed.clone(),
         handler_calls: handler_calls.clone(),
-        used: std::sync::atomic::AtomicBool::new(false),
+        used: qubit_atomic::atomic::primitive::AtomicBool::new(false),
     }));
     ReceiverCloseLeaseReturnFixture {
         provider,
@@ -2372,7 +2335,7 @@ fn assert_lease_return_reentry(
         observed.lock().expect("observation lock")
     );
     assert!(run_observed.lock().expect("run observation").is_some());
-    assert_eq!(0, handler_calls.load(Ordering::SeqCst));
+    assert_eq!(0, handler_calls.load_seq_cst());
 }
 
 #[test]
@@ -2392,7 +2355,7 @@ fn test_receiver_close_lease_return_wake_rejects_shutdown_on_completion() {
     let mut run = Box::pin(fixture.subscription.run({
         let handler_calls = fixture.handler_calls.clone();
         move |_| {
-            handler_calls.fetch_add(1, Ordering::SeqCst);
+            handler_calls.seq_cst().fetch_add(1);
             async { Ok::<(), qubit_event_bus::DeliveryError>(()) }
         }
     }));
@@ -2426,7 +2389,7 @@ fn test_receiver_close_lease_return_wake_rejects_shutdown_on_timeout_cancel() {
     let mut run = Box::pin(fixture.subscription.run({
         let handler_calls = fixture.handler_calls.clone();
         move |_| {
-            handler_calls.fetch_add(1, Ordering::SeqCst);
+            handler_calls.seq_cst().fetch_add(1);
             async { Ok::<(), qubit_event_bus::DeliveryError>(()) }
         }
     }));

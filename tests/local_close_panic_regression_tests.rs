@@ -8,15 +8,14 @@
 
 mod support;
 
+use qubit_atomic::atomic::primitive::AtomicBool;
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::any::TypeId;
 use std::collections::BTreeMap;
 use std::future::Future;
 use std::num::NonZeroUsize;
 use std::pin::pin;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::task::Context;
 use std::task::Poll;
 use std::task::Wake;
@@ -49,7 +48,7 @@ struct PanicOnDrop(Arc<AtomicBool>);
 
 impl Drop for PanicOnDrop {
     fn drop(&mut self) {
-        if !self.0.swap(true, Ordering::SeqCst) {
+        if !self.0.seq_cst().swap(true) {
             panic!("payload destructor panic");
         }
     }
@@ -59,11 +58,11 @@ struct WakeCounter(AtomicUsize);
 
 impl Wake for WakeCounter {
     fn wake(self: Arc<Self>) {
-        self.0.fetch_add(1, Ordering::SeqCst);
+        self.0.seq_cst().fetch_add(1);
     }
 
     fn wake_by_ref(self: &Arc<Self>) {
-        self.0.fetch_add(1, Ordering::SeqCst);
+        self.0.seq_cst().fetch_add(1);
     }
 }
 
@@ -122,10 +121,7 @@ fn sync_spi() -> Arc<dyn EventBusSpi> {
 }
 
 fn assert_payload_was_released(dropped: &AtomicBool) {
-    assert!(
-        dropped.load(Ordering::SeqCst),
-        "close must release the final payload owner"
-    );
+    assert!(dropped.load_seq_cst(), "close must release the final payload owner");
 }
 
 #[test]
@@ -194,10 +190,7 @@ fn test_async_close_wakes_shutdown_and_unregisters_before_payload_drop_panics() 
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| poll(receiver.close(), &waker)));
     assert!(result.is_err(), "payload panic must propagate from close");
     assert_payload_was_released(&dropped);
-    assert!(
-        wake_counter.0.load(Ordering::SeqCst) > 0,
-        "close wakes graceful shutdown"
-    );
+    assert!(wake_counter.0.load_seq_cst() > 0, "close wakes graceful shutdown");
     assert!(
         matches!(poll(receiver.close(), Waker::noop()), Poll::Ready(Ok(()))),
         "repeated close remains safe after destructor panic"
@@ -333,7 +326,7 @@ fn test_async_drop_fallback_wakes_shutdown_before_payload_drop_panics() {
     assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(receiver))).is_err());
     assert_payload_was_released(&dropped);
     assert!(
-        wake_counter.0.load(Ordering::SeqCst) > 0,
+        wake_counter.0.load_seq_cst() > 0,
         "Drop fallback wakes graceful shutdown"
     );
     assert!(shutdown.as_mut().poll(&mut Context::from_waker(&waker)).is_ready());
@@ -365,10 +358,7 @@ fn test_async_shutdown_finishes_state_before_payload_drop_panics() {
     }));
     assert!(result.is_err(), "payload panic must propagate from shutdown");
     assert_payload_was_released(&dropped);
-    assert!(
-        wake_counter.0.load(Ordering::SeqCst) > 0,
-        "shutdown wakes pending receive"
-    );
+    assert!(wake_counter.0.load_seq_cst() > 0, "shutdown wakes pending receive");
     drop(receive);
     assert!(poll(spi.shutdown(ShutdownMode::Immediate), Waker::noop()).is_ready());
     assert!(poll(waiter.receive(Duration::ZERO), Waker::noop()).is_ready());
@@ -515,10 +505,7 @@ fn run_batch_case(case: String) {
                     let result =
                         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| poll(receiver.close(), &waker)));
                     assert!(result.is_err(), "first close destructor panic propagates");
-                    assert!(
-                        wake_counter.0.load(Ordering::SeqCst) > 0,
-                        "close notifies shutdown waiter"
-                    );
+                    assert!(wake_counter.0.load_seq_cst() > 0, "close notifies shutdown waiter");
                     assert!(
                         matches!(poll(receiver.close(), Waker::noop()), Poll::Ready(Ok(()))),
                         "repeated close is cached"
@@ -534,7 +521,7 @@ fn run_batch_case(case: String) {
                     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(receiver)));
                     assert!(result.is_err(), "first Drop destructor panic propagates");
                     assert!(
-                        wake_counter.0.load(Ordering::SeqCst) > 0,
+                        wake_counter.0.load_seq_cst() > 0,
                         "Drop fallback notifies shutdown waiter"
                     );
                     assert!(shutdown.as_mut().poll(&mut Context::from_waker(&waker)).is_ready());
@@ -550,10 +537,7 @@ fn run_batch_case(case: String) {
                         poll(spi.shutdown(ShutdownMode::Immediate), &waker)
                     }));
                     assert!(result.is_err(), "first shutdown destructor panic propagates");
-                    assert!(
-                        wake_counter.0.load(Ordering::SeqCst) > 0,
-                        "shutdown notifies receive waiter"
-                    );
+                    assert!(wake_counter.0.load_seq_cst() > 0, "shutdown notifies receive waiter");
                     drop(receive);
                     assert!(
                         poll(spi.shutdown(ShutdownMode::Immediate), Waker::noop()).is_ready(),

@@ -10,14 +10,12 @@
 mod support;
 
 #[cfg(feature = "conformance")]
+use qubit_atomic::atomic::primitive::AtomicBool;
+#[cfg(feature = "conformance")]
 use std::panic::catch_unwind;
 use std::sync::Arc;
 #[cfg(feature = "conformance")]
 use std::sync::Mutex;
-#[cfg(feature = "conformance")]
-use std::sync::atomic::AtomicBool;
-#[cfg(feature = "conformance")]
-use std::sync::atomic::Ordering;
 use std::sync::mpsc::channel;
 #[cfg(feature = "conformance")]
 use std::task::Context;
@@ -144,7 +142,7 @@ enum ReceiveStateFault {
 struct FaultySyncProvider {
     inner: FakeEventBusSpi,
     fault: ReceiveStateFault,
-    published: Arc<std::sync::atomic::AtomicBool>,
+    published: Arc<qubit_atomic::atomic::primitive::AtomicBool>,
 }
 
 #[cfg(feature = "conformance")]
@@ -153,7 +151,7 @@ impl EventBusSpi for FaultySyncProvider {
         self.inner.capabilities()
     }
     fn publish(&self, message: OutboundMessage) -> Result<PublishAcknowledgement, SpiError> {
-        self.published.store(true, std::sync::atomic::Ordering::Release);
+        self.published.store(true);
         self.inner.publish(message)
     }
     fn subscribe(&self, request: SpiSubscriptionRequest) -> Result<Box<dyn EventSubscriptionSpi>, SpiError> {
@@ -174,7 +172,7 @@ impl EventBusSpi for FaultySyncProvider {
 struct FaultySyncReceiver {
     inner: Box<dyn EventSubscriptionSpi>,
     fault: ReceiveStateFault,
-    published: Arc<std::sync::atomic::AtomicBool>,
+    published: Arc<qubit_atomic::atomic::primitive::AtomicBool>,
     closed: bool,
     received: bool,
 }
@@ -186,10 +184,7 @@ impl EventSubscriptionSpi for FaultySyncReceiver {
             self.received = true;
             return Ok(ReceiveOutcome::Message(inbound_message(None)));
         }
-        if matches!(self.fault, ReceiveStateFault::EmptyClosed)
-            && timeout.is_zero()
-            && !self.published.load(std::sync::atomic::Ordering::Acquire)
-        {
+        if matches!(self.fault, ReceiveStateFault::EmptyClosed) && timeout.is_zero() && !self.published.load() {
             return Ok(ReceiveOutcome::Closed);
         }
         if matches!(self.fault, ReceiveStateFault::AfterCloseTimedOut) && self.closed {
@@ -224,7 +219,7 @@ impl EventSubscriptionSpi for FaultySyncReceiver {
 struct FaultyAsyncProvider {
     inner: FakeAsyncEventBusSpi,
     fault: ReceiveStateFault,
-    published: Arc<std::sync::atomic::AtomicBool>,
+    published: Arc<qubit_atomic::atomic::primitive::AtomicBool>,
 }
 
 #[cfg(feature = "conformance")]
@@ -233,7 +228,7 @@ impl AsyncEventBusSpi for FaultyAsyncProvider {
         self.inner.capabilities()
     }
     fn publish<'a>(&'a self, message: OutboundMessage) -> SpiFuture<'a, Result<PublishAcknowledgement, SpiError>> {
-        self.published.store(true, std::sync::atomic::Ordering::Release);
+        self.published.store(true);
         self.inner.publish(message)
     }
     fn subscribe<'a>(
@@ -260,7 +255,7 @@ impl AsyncEventBusSpi for FaultyAsyncProvider {
 struct FaultyAsyncReceiver {
     inner: Box<dyn AsyncEventSubscriptionSpi>,
     fault: ReceiveStateFault,
-    published: Arc<std::sync::atomic::AtomicBool>,
+    published: Arc<qubit_atomic::atomic::primitive::AtomicBool>,
     closed: bool,
     received: bool,
 }
@@ -272,10 +267,7 @@ impl AsyncEventSubscriptionSpi for FaultyAsyncReceiver {
             self.received = true;
             return Box::pin(async { Ok(ReceiveOutcome::Message(inbound_message(None))) });
         }
-        if matches!(self.fault, ReceiveStateFault::EmptyClosed)
-            && timeout.is_zero()
-            && !self.published.load(std::sync::atomic::Ordering::Acquire)
-        {
+        if matches!(self.fault, ReceiveStateFault::EmptyClosed) && timeout.is_zero() && !self.published.load() {
             return Box::pin(async { Ok(ReceiveOutcome::Closed) });
         }
         if matches!(self.fault, ReceiveStateFault::AfterCloseTimedOut) && self.closed {
@@ -2152,11 +2144,11 @@ fn test_async_subscribe_cancellation_case_is_profiled_once_and_ungated() {
             if case_id == "subscribe-cancellation" && detail.contains("strict profile requires")
     )));
 
-    let count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = Arc::new(qubit_atomic::atomic::primitive::AtomicUsize::new(0));
     let observed = count.clone();
     let hooks = AsyncConformanceHooks {
         subscribe_cancellation: Some(Arc::new(move || {
-            observed.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+            observed.fetch_add(1);
             Box::pin(async { Err("subscribe cancellation fixture failed".into()) })
         })),
         ..AsyncConformanceHooks::default()
@@ -2169,7 +2161,7 @@ fn test_async_subscribe_cancellation_case_is_profiled_once_and_ungated() {
         },
         &hooks,
     ));
-    assert_eq!(count.load(std::sync::atomic::Ordering::Acquire), 1);
+    assert_eq!(count.load(), 1);
     assert!(report.cases().iter().any(|case| matches!(case,
         ConformanceCase::Failed { case_id, detail }
             if case_id == "subscribe-cancellation" && detail == "subscribe cancellation fixture failed"
@@ -2241,8 +2233,8 @@ fn subscribe_cancellation_check(provider: Arc<PartialSubscribeProvider>) -> Asyn
 #[cfg(feature = "conformance")]
 struct PartialSubscribeProvider {
     inner: FakeAsyncEventBusSpi,
-    permission: Arc<std::sync::atomic::AtomicBool>,
-    attempts: std::sync::atomic::AtomicUsize,
+    permission: Arc<qubit_atomic::atomic::primitive::AtomicBool>,
+    attempts: qubit_atomic::atomic::primitive::AtomicUsize,
     leak_guard: bool,
 }
 
@@ -2251,8 +2243,8 @@ impl PartialSubscribeProvider {
     fn new(leak_guard: bool) -> Self {
         Self {
             inner: FakeAsyncEventBusSpi::new(),
-            permission: Arc::new(std::sync::atomic::AtomicBool::new(false)),
-            attempts: std::sync::atomic::AtomicUsize::new(0),
+            permission: Arc::new(qubit_atomic::atomic::primitive::AtomicBool::new(false)),
+            attempts: qubit_atomic::atomic::primitive::AtomicUsize::new(0),
             leak_guard,
         }
     }
@@ -2260,7 +2252,7 @@ impl PartialSubscribeProvider {
 
 #[cfg(feature = "conformance")]
 struct SubscribePermissionGuard {
-    permission: Arc<std::sync::atomic::AtomicBool>,
+    permission: Arc<qubit_atomic::atomic::primitive::AtomicBool>,
     leak: bool,
 }
 
@@ -2268,7 +2260,7 @@ struct SubscribePermissionGuard {
 impl Drop for SubscribePermissionGuard {
     fn drop(&mut self) {
         if !self.leak {
-            self.permission.store(false, std::sync::atomic::Ordering::Release);
+            self.permission.store(false);
         }
     }
 }
@@ -2288,16 +2280,7 @@ impl AsyncEventBusSpi for PartialSubscribeProvider {
         request: SpiSubscriptionRequest,
     ) -> SpiFuture<'a, Result<Box<dyn AsyncEventSubscriptionSpi>, SpiError>> {
         Box::pin(async move {
-            if self
-                .permission
-                .compare_exchange(
-                    false,
-                    true,
-                    std::sync::atomic::Ordering::AcqRel,
-                    std::sync::atomic::Ordering::Acquire,
-                )
-                .is_err()
-            {
+            if self.permission.compare_exchange(false, true).is_err() {
                 return Err(SpiError::Operation {
                     provider_id: "partial-subscribe-fixture".into(),
                     operation: "subscribe",
@@ -2311,7 +2294,7 @@ impl AsyncEventBusSpi for PartialSubscribeProvider {
                 permission: self.permission.clone(),
                 leak: self.leak_guard,
             };
-            if self.attempts.fetch_add(1, std::sync::atomic::Ordering::AcqRel) == 0 {
+            if self.attempts.fetch_add(1) == 0 {
                 std::future::poll_fn(|_| std::task::Poll::<()>::Pending).await;
             }
             self.inner.subscribe(request).await
@@ -3034,7 +3017,7 @@ impl EventBusSpi for SettlementProbeFaultSync {
     fn publish(&self, message: OutboundMessage) -> Result<PublishAcknowledgement, SpiError> {
         match self.fault {
             SettlementProbeFault::Publish => Err(settlement_probe_error("publish")),
-            SettlementProbeFault::BadAcknowledgement if self.probe_subscribed.swap(false, Ordering::AcqRel) => {
+            SettlementProbeFault::BadAcknowledgement if self.probe_subscribed.swap(false) => {
                 Ok(PublishAcknowledgement::DroppedByInterceptor)
             }
             _ => self.inner.publish(message),
@@ -3045,7 +3028,7 @@ impl EventBusSpi for SettlementProbeFaultSync {
             if matches!(self.fault, SettlementProbeFault::Subscribe) {
                 return Err(settlement_probe_error("subscribe"));
             }
-            self.probe_subscribed.store(true, Ordering::Release);
+            self.probe_subscribed.store(true);
         }
         Ok(Box::new(SettlementProbeFaultSyncReceiver {
             inner: self.inner.subscribe(request)?,
@@ -3108,7 +3091,7 @@ impl AsyncEventBusSpi for SettlementProbeFaultAsync {
     fn publish<'a>(&'a self, message: OutboundMessage) -> SpiFuture<'a, Result<PublishAcknowledgement, SpiError>> {
         match self.fault {
             SettlementProbeFault::Publish => Box::pin(async { Err(settlement_probe_error("publish")) }),
-            SettlementProbeFault::BadAcknowledgement if self.probe_subscribed.swap(false, Ordering::AcqRel) => {
+            SettlementProbeFault::BadAcknowledgement if self.probe_subscribed.swap(false) => {
                 Box::pin(async { Ok(PublishAcknowledgement::DroppedByInterceptor) })
             }
             _ => self.inner.publish(message),
@@ -3122,7 +3105,7 @@ impl AsyncEventBusSpi for SettlementProbeFaultAsync {
             if matches!(self.fault, SettlementProbeFault::Subscribe) {
                 return Box::pin(async { Err(settlement_probe_error("subscribe")) });
             }
-            self.probe_subscribed.store(true, Ordering::Release);
+            self.probe_subscribed.store(true);
         }
         let future = self.inner.subscribe(request);
         let fault = self.fault;

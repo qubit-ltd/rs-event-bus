@@ -7,6 +7,7 @@
 // =============================================================================
 #![cfg(feature = "conformance")]
 
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::fs;
 use std::fs::File;
 use std::future::Future;
@@ -17,8 +18,6 @@ use std::pin::Pin;
 use std::process::Command;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::task::Context;
 use std::task::Poll;
 use std::task::Waker;
@@ -290,8 +289,8 @@ fn launch_watchdog_fixture(
     inner_seconds: f64,
     with_descendant: bool,
 ) -> (std::process::Child, CapturePaths) {
-    static NEXT_CAPTURE: AtomicUsize = AtomicUsize::new(0);
-    let unique = NEXT_CAPTURE.fetch_add(1, Ordering::Relaxed);
+    static NEXT_CAPTURE: AtomicUsize = AtomicUsize::const_new(0);
+    let unique = NEXT_CAPTURE.relaxed().fetch_add(1);
     let base = std::env::temp_dir().join(format!("conformance-watchdog-{}-{mode}-{unique}", std::process::id()));
     let paths = CapturePaths {
         stdout: base.with_extension("stdout"),

@@ -6,14 +6,13 @@
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
 
+use qubit_atomic::atomic::primitive::AtomicBool;
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::any::TypeId;
 use std::env::var;
 use std::future::Future;
 use std::pin::pin;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::task::Context;
 use std::task::Poll;
 use std::task::Wake;
@@ -62,10 +61,10 @@ struct Reenter {
 
 impl Wake for Reenter {
     fn wake(self: Arc<Self>) {
-        if !self.shutdown_started.load(Ordering::SeqCst) {
+        if !self.shutdown_started.load_seq_cst() {
             return;
         }
-        self.calls.fetch_add(1, Ordering::SeqCst);
+        self.calls.seq_cst().fetch_add(1);
         let topic = Topic::<String>::new("review.reentrant").unwrap();
         let request = PublishRequest::new(topic, "after-close".to_owned()).unwrap();
         assert!(
@@ -106,14 +105,14 @@ fn test_shutdown_waker_can_reenter_publish() {
         },
         _ => panic!("unknown isolated case"),
     };
-    reenter.shutdown_started.store(true, Ordering::SeqCst);
+    reenter.shutdown_started.store_seq_cst(true);
     assert_eq!(
         ShutdownOutcome::Complete,
         ready(spi.shutdown(mode)).unwrap(),
         "provider shutdown completes"
     );
     assert!(
-        reenter.calls.load(Ordering::SeqCst) >= 1,
+        reenter.calls.load_seq_cst() >= 1,
         "shutdown wakes the reentrant callback"
     );
     drop(runner);

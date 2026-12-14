@@ -7,11 +7,10 @@
 // =============================================================================
 //! Regression tests for asynchronous local waiter notification.
 
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::any::TypeId;
 use std::future::Future;
 use std::sync::Arc;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::task::Context;
 use std::task::Poll;
 use std::task::Wake;
@@ -40,11 +39,11 @@ struct CountWake(AtomicUsize);
 
 impl Wake for CountWake {
     fn wake(self: Arc<Self>) {
-        self.0.fetch_add(1, Ordering::Relaxed);
+        self.0.relaxed().fetch_add(1);
     }
 
     fn wake_by_ref(self: &Arc<Self>) {
-        self.0.fetch_add(1, Ordering::Relaxed);
+        self.0.relaxed().fetch_add(1);
     }
 }
 
@@ -96,7 +95,7 @@ fn test_pending_receive_is_woken_by_publish_and_keeps_message_available() {
     );
     let _ = ready(spi.publish(message)).expect("publish succeeds");
     assert!(
-        counter.0.load(Ordering::Relaxed) > 0,
+        counter.0.load_relaxed() > 0,
         "publishing should wake the pending receive"
     );
     assert!(

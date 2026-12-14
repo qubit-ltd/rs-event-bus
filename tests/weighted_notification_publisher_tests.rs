@@ -5,12 +5,11 @@
 //
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
+use qubit_atomic::atomic::primitive::AtomicBool;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::sync::Barrier;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
@@ -507,7 +506,7 @@ fn test_concurrent_reservations_never_exceed_the_cumulative_limit() {
             nz(8),
             nz(10),
             move |_| {
-                if first_observer.swap(false, Ordering::SeqCst) {
+                if first_observer.seq_cst().swap(false) {
                     observed_tx.send(()).unwrap();
                     release_rx.lock().unwrap().recv().unwrap();
                 }
@@ -637,7 +636,7 @@ fn test_observer_panic_releases_reservation_and_worker_continues() {
         nz(1),
         nz(10),
         move |_| {
-            if first_observer.swap(false, Ordering::SeqCst) {
+            if first_observer.seq_cst().swap(false) {
                 panic!("contained observer panic");
             }
             observed_tx.send(()).unwrap();

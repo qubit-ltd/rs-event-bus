@@ -9,15 +9,14 @@
 
 mod support;
 
+use qubit_atomic::atomic::primitive::AtomicBool;
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::error::Error;
 use std::num::NonZeroUsize;
 use std::panic::AssertUnwindSafe;
 use std::panic::catch_unwind;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::task::Poll;
 use std::time::Duration;
 
@@ -66,7 +65,7 @@ struct SwitchingTimer {
 
 impl Timer for SwitchingTimer {
     fn clock(&self) -> &dyn MonotonicClock {
-        if self.switched.load(Ordering::SeqCst) {
+        if self.switched.load_seq_cst() {
             &self.foreign
         } else {
             &self.normal
@@ -90,7 +89,7 @@ impl MonotonicClock for PanicOnceTimer {
     }
 
     fn now(&self) -> MonotonicInstant {
-        if self.panic_next.swap(false, Ordering::SeqCst) {
+        if self.panic_next.seq_cst().swap(false) {
             panic!("injected clock panic after receive reservation");
         }
         self.clock.now()
@@ -154,14 +153,14 @@ fn test_handler_clock_error_is_first_cause_before_observer_snapshot() {
     let observed = callbacks.clone();
     let _observer = bus.observe_diagnostics(move |diagnostic| {
         if matches!(diagnostic, Diagnostic::InternalFailure { origin, .. } if origin.as_ref() == "handler_clock") {
-            observed.fetch_add(1, Ordering::SeqCst);
+            observed.seq_cst().fetch_add(1);
             let _ = callback_bus.delivery_metrics();
         }
     });
     let result = block_on(sub.run(move |_| {
         let timer = timer.clone();
         async move {
-            timer.switched.store(true, Ordering::SeqCst);
+            timer.switched.store_seq_cst(true);
             Ok(())
         }
     }));
@@ -174,7 +173,7 @@ fn test_handler_clock_error_is_first_cause_before_observer_snapshot() {
     assert_eq!(error.kind(), "handler_clock_failure");
     assert_eq!(error.operation(), "handler");
     assert!(Error::source(error.as_ref()).is_some_and(|source| source.is::<TimeError>()));
-    assert_eq!(callbacks.load(Ordering::SeqCst), 1);
+    assert_eq!(callbacks.load_seq_cst(), 1);
     assert_eq!(fake.settlement_count(), 0);
 }
 
@@ -198,14 +197,14 @@ fn test_settlement_clock_error_is_first_cause_before_observer_snapshot() {
     let captured = stopped.clone();
     let _observer = bus.observe_diagnostics(move |diagnostic| {
         if matches!(diagnostic, Diagnostic::InternalFailure { origin, .. } if origin.as_ref() == "settlement_clock") {
-            observed.fetch_add(1, Ordering::SeqCst);
+            observed.seq_cst().fetch_add(1);
             let _ = callback_bus.delivery_metrics();
         }
         if let Diagnostic::SettlementStopped { error, .. } = diagnostic {
             captured.lock().expect("stopped diagnostics").push(error.clone());
         }
     });
-    timer.switched.store(true, Ordering::SeqCst);
+    timer.switched.store_seq_cst(true);
     let result = block_on(sub.run(|_| async { panic!("completed handler must not be recreated") }));
     let Err(ReceiveError::Stopped(reason)) = result else {
         panic!("settlement clock error must stop");
@@ -224,7 +223,7 @@ fn test_settlement_clock_error_is_first_cause_before_observer_snapshot() {
     assert_eq!(error.kind(), "settlement_clock_failure");
     assert_eq!(error.operation(), "settle");
     assert!(Error::source(error.as_ref()).is_some_and(|source| source.is::<TimeError>()));
-    assert_eq!(clock_callbacks.load(Ordering::SeqCst), 1);
+    assert_eq!(clock_callbacks.load_seq_cst(), 1);
     let stopped = stopped.lock().expect("stopped diagnostics");
     assert_eq!(stopped.len(), 1);
     assert!(Arc::ptr_eq(error, &stopped[0]));
@@ -243,7 +242,7 @@ fn test_permanent_settlement_is_first_cause_before_failed_observer_snapshot() {
     let _observer = bus.observe_diagnostics(move |diagnostic| {
         if let Diagnostic::SettlementFailed { error, .. } = diagnostic {
             observed.lock().expect("diagnostics").push(("failed", error.clone()));
-            timer.switched.store(true, Ordering::SeqCst);
+            timer.switched.store_seq_cst(true);
             let _ = callback_bus.delivery_metrics();
         }
         if let Diagnostic::SettlementStopped { error, .. } = diagnostic {
@@ -317,7 +316,7 @@ impl AsyncEventSubscriptionSpi for SuccessClockReceiver {
         let settled = self.receiver.settle(token, disposition);
         Box::pin(async move {
             settled.await?;
-            timer.switched.store(true, Ordering::SeqCst);
+            timer.switched.store_seq_cst(true);
             Ok(())
         })
     }
@@ -421,7 +420,7 @@ fn test_clock_panic_after_receive_reservation_returns_owned_credit() {
         receipt.acknowledgement(),
         PublishAcknowledgement::Accepted { .. }
     ));
-    timer.panic_next.store(true, Ordering::SeqCst);
+    timer.panic_next.store_seq_cst(true);
     let mut failed_run = Box::pin(sub.run(|_| async { Ok(()) }));
     let panic = catch_unwind(AssertUnwindSafe(|| poll_once(failed_run.as_mut())));
     assert!(panic.is_err(), "clock panic must occur after reservation is claimed");
@@ -432,18 +431,18 @@ fn test_clock_panic_after_receive_reservation_returns_owned_credit() {
     let mut recovery_run = Box::pin(sub.run(move |_| {
         let observed = observed.clone();
         async move {
-            observed.store(true, Ordering::SeqCst);
+            observed.store_seq_cst(true);
             Ok(())
         }
     }));
     for _ in 0..32 {
-        if handled.load(Ordering::SeqCst) {
+        if handled.load_seq_cst() {
             break;
         }
         let _ = poll_once(recovery_run.as_mut());
     }
     assert!(
-        handled.load(Ordering::SeqCst),
+        handled.load_seq_cst(),
         "original subscription receives its queued delivery"
     );
     drop(recovery_run);
@@ -453,18 +452,18 @@ fn test_clock_panic_after_receive_reservation_returns_owned_credit() {
     let mut healthy_run = Box::pin(healthy.run(move |_| {
         let observed = observed.clone();
         async move {
-            observed.store(true, Ordering::SeqCst);
+            observed.store_seq_cst(true);
             Ok(())
         }
     }));
     for _ in 0..32 {
-        if healthy_handled.load(Ordering::SeqCst) {
+        if healthy_handled.load_seq_cst() {
             break;
         }
         let _ = poll_once(healthy_run.as_mut());
     }
     assert!(
-        healthy_handled.load(Ordering::SeqCst),
+        healthy_handled.load_seq_cst(),
         "another subscription receives its queued delivery after shared owned credit is restored",
     );
     drop(healthy_run);

@@ -9,6 +9,8 @@
 
 mod support;
 
+use qubit_atomic::atomic::primitive::AtomicBool;
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::collections::HashMap;
 use std::collections::VecDeque;
 use std::error::Error;
@@ -22,9 +24,6 @@ use std::sync::Arc;
 use std::sync::Barrier;
 use std::sync::Condvar;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
@@ -41,7 +40,7 @@ impl Drop for PanicPayload {
 struct PanicOnDrop(Arc<AtomicUsize>);
 impl Drop for PanicOnDrop {
     fn drop(&mut self) {
-        self.0.fetch_add(1, Ordering::SeqCst);
+        self.0.seq_cst().fetch_add(1);
         panic!("injected diagnostic panic payload drop panic");
     }
 }
@@ -64,7 +63,7 @@ impl Error for SettlementErrorDropPanic {}
 
 impl Drop for SettlementErrorDropPanic {
     fn drop(&mut self) {
-        self.0.fetch_add(1, Ordering::AcqRel);
+        self.0.fetch_add(1);
         panic!("settlement source drop panic");
     }
 }
@@ -87,7 +86,7 @@ impl Error for HandlerErrorDropPanic {}
 
 impl Drop for HandlerErrorDropPanic {
     fn drop(&mut self) {
-        self.0.fetch_add(1, Ordering::AcqRel);
+        self.0.fetch_add(1);
         panic!("handler error source drop panic");
     }
 }
@@ -98,7 +97,7 @@ struct PanicOnDisplay {
 }
 impl std::fmt::Display for PanicOnDisplay {
     fn fmt(&self, _: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        self.displays.fetch_add(1, Ordering::SeqCst);
+        self.displays.seq_cst().fetch_add(1);
         panic_any(PanicOnDrop(self.drops.clone()));
     }
 }
@@ -205,7 +204,7 @@ type SharedQueue = Arc<(Mutex<QueueState>, Condvar)>;
 #[test]
 fn test_sync_facade_capability_panic_is_a_terminal_spi_error() {
     let backend = Arc::new(TestBackend::new());
-    backend.capabilities_panics.store(true, Ordering::Release);
+    backend.capabilities_panics.store(true);
     let result = EventBus::from_spi(
         ProviderId::new("panic-capabilities").expect("valid test provider identifier"),
         backend.clone(),
@@ -220,7 +219,7 @@ fn test_sync_facade_capability_panic_is_a_terminal_spi_error() {
         Err(error) => panic!("unexpected SPI error: {error}"),
         Ok(_) => panic!("capabilities panic must fail facade construction"),
     }
-    assert_eq!(1, backend.capabilities_calls.load(Ordering::Acquire));
+    assert_eq!(1, backend.capabilities_calls.load());
 }
 
 #[test]
@@ -243,7 +242,7 @@ fn test_sync_durable_request_is_rejected_before_ephemeral_spi_subscribe() {
             capability: "subscription_durability"
         }))
     ));
-    assert_eq!(backend.subscribe_calls.load(Ordering::Acquire), 0);
+    assert_eq!(backend.subscribe_calls.load(), 0);
     finish_sync_bus_cleanup(cleanup);
 }
 
@@ -278,7 +277,7 @@ fn test_sync_subscription_worker_limit_is_released_after_cancel() {
             limit: 1
         })
     ));
-    assert_eq!(backend.subscribe_calls.load(Ordering::Acquire), 1);
+    assert_eq!(backend.subscribe_calls.load(), 1);
 
     first.cancel().expect("first subscription is cancelled and joined");
     let third = bus
@@ -302,8 +301,8 @@ fn test_sync_bus_cleanup_releases_gates_and_shuts_down_during_unwind() {
     let shutdown_was_pending_gate = shutdown_was_pending.clone();
     let cleanup_backend = backend.clone();
     cleanup.release_before_shutdown(move || {
-        shutdown_was_pending_gate.store(!cleanup_backend.shutdown.load(Ordering::Acquire), Ordering::Release);
-        released_gate.store(true, Ordering::Release);
+        shutdown_was_pending_gate.store(!cleanup_backend.shutdown.load());
+        released_gate.store(true);
     });
 
     let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
@@ -312,21 +311,18 @@ fn test_sync_bus_cleanup_releases_gates_and_shuts_down_during_unwind() {
     }));
 
     assert!(panic.is_err(), "the original panic must propagate");
-    assert!(released.load(Ordering::Acquire), "cleanup must release gates first");
+    assert!(released.load(), "cleanup must release gates first");
     assert!(
-        shutdown_was_pending.load(Ordering::Acquire),
+        shutdown_was_pending.load(),
         "provider shutdown must still be pending when cleanup releases the gate"
     );
-    assert!(
-        backend.shutdown.load(Ordering::Acquire),
-        "provider shutdown must run in Drop"
-    );
+    assert!(backend.shutdown.load(), "provider shutdown must run in Drop");
 }
 
 #[test]
 fn test_sync_spi_call_panics_are_returned_as_structured_errors() {
     let (bus, backend) = create_bus();
-    backend.subscribe_panics.store(true, Ordering::Release);
+    backend.subscribe_panics.store(true);
     let result = bus.subscribe(
         SubscribeRequest::new("panic-subscribe", topic()).expect("valid request"),
         |_: Delivery<String>| Ok::<(), DeliveryError>(()),
@@ -340,7 +336,7 @@ fn test_sync_spi_call_panics_are_returned_as_structured_errors() {
             ..
         }))
     ));
-    backend.idle_panics.store(true, Ordering::Release);
+    backend.idle_panics.store(true);
     assert!(matches!(
         bus.wait_for_idle(&topic(), None),
         Err(LifecycleError::Spi(SpiError::Operation {
@@ -356,7 +352,7 @@ fn test_sync_spi_call_panics_are_returned_as_structured_errors() {
 #[test]
 fn test_sync_receiver_receive_and_settle_panics_do_not_escape_or_retry_forever() {
     let (bus, backend) = create_bus();
-    backend.receive_panics.store(true, Ordering::Release);
+    backend.receive_panics.store(true);
     let subscription = bus
         .subscribe(
             SubscribeRequest::new("panic-receive", topic()).expect("valid request"),
@@ -364,14 +360,10 @@ fn test_sync_receiver_receive_and_settle_panics_do_not_escape_or_retry_forever()
         )
         .expect("subscription starts");
     let deadline = Instant::now() + Duration::from_secs(2);
-    while backend.receive_calls.load(Ordering::Acquire) == 0 && Instant::now() < deadline {
+    while backend.receive_calls.load() == 0 && Instant::now() < deadline {
         thread::yield_now();
     }
-    assert_eq!(
-        backend.receive_calls.load(Ordering::Acquire),
-        1,
-        "worker entered receive"
-    );
+    assert_eq!(backend.receive_calls.load(), 1, "worker entered receive");
     let failure_deadline = Instant::now() + Duration::from_secs(2);
     while subscription.terminal_failure().is_none() && Instant::now() < failure_deadline {
         thread::yield_now();
@@ -390,7 +382,7 @@ fn test_sync_receiver_receive_and_settle_panics_do_not_escape_or_retry_forever()
     let _ = bus.shutdown(ShutdownMode::Immediate).expect("shutdown succeeds");
 
     let (bus, backend) = create_bus();
-    backend.settle_panics.store(true, Ordering::Release);
+    backend.settle_panics.store(true);
     let (diagnostic_tx, diagnostic_rx) = mpsc::channel();
     let _observer = bus.observe_diagnostics(move |diagnostic| {
         if matches!(diagnostic, Diagnostic::SettlementStopped { .. }) {
@@ -529,7 +521,7 @@ impl TestBackend {
     }
 
     fn publish_calls(&self) -> usize {
-        self.publish_calls.load(Ordering::Acquire)
+        self.publish_calls.load()
     }
 
     fn shutdown_calls(&self) -> usize {
@@ -545,7 +537,7 @@ impl TestBackend {
     }
 
     fn received_messages(&self) -> usize {
-        self.received_messages.load(Ordering::Acquire)
+        self.received_messages.load()
     }
 
     fn settlement_calls(&self) -> usize {
@@ -581,43 +573,37 @@ impl TestBackend {
     }
 
     fn fail_publish_call(&self, call: usize) {
-        self.fail_publish_call.store(call, Ordering::Release);
+        self.fail_publish_call.store(call);
     }
 
     fn panic_on_failed_publish_display(&self) {
-        self.panic_on_failed_publish_display.store(true, Ordering::Release);
+        self.panic_on_failed_publish_display.store(true);
     }
 
     fn partial_publish_call(&self, call: usize) {
-        self.partial_publish_call.store(call, Ordering::Release);
+        self.partial_publish_call.store(call);
     }
 
     fn unconfirmed_publish_call(&self, call: usize) {
-        self.unconfirmed_publish_call.store(call, Ordering::Release);
+        self.unconfirmed_publish_call.store(call);
     }
 
     fn set_settlement_capability(&self, capability: SettlementCapabilities) {
-        self.settlement_capability.store(
-            match capability {
-                SettlementCapabilities::None => 0,
-                SettlementCapabilities::AcceptOnly => 1,
-                SettlementCapabilities::AcceptRetryReject => 2,
-                _ => 2,
-            },
-            Ordering::Release,
-        );
+        self.settlement_capability.store(match capability {
+            SettlementCapabilities::None => 0,
+            SettlementCapabilities::AcceptOnly => 1,
+            SettlementCapabilities::AcceptRetryReject => 2,
+            _ => 2,
+        });
     }
 
     fn set_payload_mode(&self, mode: PayloadModes) {
-        self.payload_mode.store(
-            match mode {
-                PayloadModes::Native => 0,
-                PayloadModes::Encoded => 1,
-                PayloadModes::NativeAndEncoded => 2,
-                _ => 0,
-            },
-            Ordering::Release,
-        );
+        self.payload_mode.store(match mode {
+            PayloadModes::Native => 0,
+            PayloadModes::Encoded => 1,
+            PayloadModes::NativeAndEncoded => 2,
+            _ => 0,
+        });
     }
 
     fn set_ordering_capability(&self, capability: OrderingCapability) {
@@ -628,7 +614,7 @@ impl TestBackend {
             OrderingCapability::PerSubscription => 3,
             _ => unreachable!("test only uses known ordering capabilities"),
         };
-        self.ordering_capability.store(value, Ordering::Release);
+        self.ordering_capability.store(value);
     }
 
     fn set_subscription_capabilities(
@@ -638,42 +624,35 @@ impl TestBackend {
         consumer_groups: bool,
         replay: ReplayCapability,
     ) {
-        self.durability_capability.store(
-            usize::from(durability == DurabilityCapability::Durable),
-            Ordering::Release,
-        );
-        self.subscription_modes.store(
-            if subscription_modes == SubscriptionModes::BOTH {
+        self.durability_capability
+            .store(usize::from(durability == DurabilityCapability::Durable));
+        self.subscription_modes
+            .store(if subscription_modes == SubscriptionModes::BOTH {
                 2
             } else if subscription_modes == SubscriptionModes::DURABLE {
                 1
             } else {
                 0
-            },
-            Ordering::Release,
-        );
-        self.consumer_groups.store(consumer_groups, Ordering::Release);
-        self.replay_capability.store(
-            match replay {
-                ReplayCapability::None => 0,
-                ReplayCapability::Position => 1,
-                ReplayCapability::Timestamp => 2,
-                _ => 0,
-            },
-            Ordering::Release,
-        );
+            });
+        self.consumer_groups.store(consumer_groups);
+        self.replay_capability.store(match replay {
+            ReplayCapability::None => 0,
+            ReplayCapability::Position => 1,
+            ReplayCapability::Timestamp => 2,
+            _ => 0,
+        });
     }
 
     fn set_close_delay(&self, delay: Duration) {
-        self.close_delay_ms.store(delay.as_millis() as usize, Ordering::Release);
+        self.close_delay_ms.store(delay.as_millis() as usize);
     }
 
     fn set_close_panics(&self, value: bool) {
-        self.close_panics.store(value, Ordering::Release);
+        self.close_panics.store(value);
     }
 
     fn set_close_fails(&self, value: bool) {
-        self.close_fails.store(value, Ordering::Release);
+        self.close_fails.store(value);
     }
 
     fn gate_next_receive(&self) -> (mpsc::Receiver<()>, mpsc::Sender<()>) {
@@ -804,41 +783,38 @@ impl TestBackend {
 
 impl EventBusSpi for TestBackend {
     fn capabilities(&self) -> EventBusCapabilities {
-        self.capabilities_calls.fetch_add(1, Ordering::AcqRel);
-        assert!(
-            !self.capabilities_panics.load(Ordering::Acquire),
-            "capabilities panic requested by test"
-        );
+        self.capabilities_calls.fetch_add(1);
+        assert!(!self.capabilities_panics.load(), "capabilities panic requested by test");
         EventBusCapabilities::new(
-            match self.payload_mode.load(Ordering::Acquire) {
+            match self.payload_mode.load() {
                 1 => PayloadModes::Encoded,
                 2 => PayloadModes::NativeAndEncoded,
                 _ => PayloadModes::Native,
             },
-            match self.settlement_capability.load(Ordering::Acquire) {
+            match self.settlement_capability.load() {
                 0 => SettlementCapabilities::None,
                 1 => SettlementCapabilities::AcceptOnly,
                 _ => SettlementCapabilities::AcceptRetryReject,
             },
-            match self.ordering_capability.load(Ordering::Acquire) {
+            match self.ordering_capability.load() {
                 0 => OrderingCapability::None,
                 1 => OrderingCapability::PerPartition,
                 2 => OrderingCapability::PerKey,
                 _ => OrderingCapability::PerSubscription,
             },
             DelayedDeliveryCapability::None,
-            if self.durability_capability.load(Ordering::Acquire) == 0 {
+            if self.durability_capability.load() == 0 {
                 DurabilityCapability::Ephemeral
             } else {
                 DurabilityCapability::Durable
             },
-            match self.subscription_modes.load(Ordering::Acquire) {
+            match self.subscription_modes.load() {
                 1 => SubscriptionModes::DURABLE,
                 2 => SubscriptionModes::BOTH,
                 _ => SubscriptionModes::EPHEMERAL,
             },
-            self.consumer_groups.load(Ordering::Acquire),
-            match self.replay_capability.load(Ordering::Acquire) {
+            self.consumer_groups.load(),
+            match self.replay_capability.load() {
                 1 => ReplayCapability::Position,
                 2 => ReplayCapability::Timestamp,
                 _ => ReplayCapability::None,
@@ -849,15 +825,15 @@ impl EventBusSpi for TestBackend {
     }
 
     fn publish(&self, message: OutboundMessage) -> Result<PublishAcknowledgement, SpiError> {
-        let call = self.publish_calls.fetch_add(1, Ordering::AcqRel) + 1;
+        let call = self.publish_calls.fetch_add(1) + 1;
         Self::wait_at_gate(&self.publish_gate, "publish");
         {
             let mut state = self.state.lock().expect("test state lock");
             state.operations.push(("publish", None));
             state.attempted_event_ids.push(message.id().clone());
         }
-        if self.fail_publish_call.load(Ordering::Acquire) == call {
-            if self.panic_on_failed_publish_display.swap(false, Ordering::AcqRel) {
+        if self.fail_publish_call.load() == call {
+            if self.panic_on_failed_publish_display.swap(false) {
                 return Err(SpiError::Operation {
                     provider_id: "sync-test".into(),
                     operation: "publish",
@@ -888,7 +864,7 @@ impl EventBusSpi for TestBackend {
             {
                 continue;
             }
-            let settlement = match self.settlement_capability.load(Ordering::Acquire) {
+            let settlement = match self.settlement_capability.load() {
                 0 => None,
                 _ => Some(SettlementToken::new(*subscription_id, "test-token")),
             };
@@ -906,9 +882,9 @@ impl EventBusSpi for TestBackend {
             lock.lock().expect("queue lock").messages.push_back(inbound);
             ready.notify_one();
         }
-        if self.unconfirmed_publish_call.load(Ordering::Acquire) == call {
+        if self.unconfirmed_publish_call.load() == call {
             Ok(PublishAcknowledgement::SentUnconfirmed)
-        } else if self.partial_publish_call.load(Ordering::Acquire) == call {
+        } else if self.partial_publish_call.load() == call {
             Ok(PublishAcknowledgement::DestinationAdmissions(vec![
                 DestinationAdmission::new(
                     Id::new(1),
@@ -930,11 +906,8 @@ impl EventBusSpi for TestBackend {
     }
 
     fn subscribe(&self, request: SpiSubscriptionRequest) -> Result<Box<dyn EventSubscriptionSpi>, SpiError> {
-        self.subscribe_calls.fetch_add(1, Ordering::AcqRel);
-        assert!(
-            !self.subscribe_panics.load(Ordering::Acquire),
-            "synthetic provider subscribe panic"
-        );
+        self.subscribe_calls.fetch_add(1);
+        assert!(!self.subscribe_panics.load(), "synthetic provider subscribe panic");
         Self::wait_at_gate(&self.subscribe_gate, "subscribe");
         let queue = Arc::new((Mutex::new(QueueState::default()), Condvar::new()));
         {
@@ -961,16 +934,13 @@ impl EventBusSpi for TestBackend {
     }
 
     fn wait_for_topic_idle(&self, _: &TopicAddress, _: Option<Duration>) -> Result<Option<bool>, SpiError> {
-        assert!(
-            !self.idle_panics.load(Ordering::Acquire),
-            "synthetic provider idle-wait panic"
-        );
+        assert!(!self.idle_panics.load(), "synthetic provider idle-wait panic");
         Ok(Some(true))
     }
 
     fn shutdown(&self, mode: ShutdownMode) -> Result<ShutdownOutcome, SpiError> {
         Self::wait_at_gate(&self.shutdown_gate, "shutdown");
-        self.shutdown.store(true, Ordering::Release);
+        self.shutdown.store(true);
         let mut state = self.state.lock().expect("test state lock");
         state.shutdown_calls += 1;
         state.shutdown_modes.push(mode);
@@ -1005,11 +975,8 @@ struct TestSubscription {
 
 impl EventSubscriptionSpi for TestSubscription {
     fn receive(&mut self, timeout: Duration) -> Result<ReceiveOutcome, SpiError> {
-        self.receive_calls.fetch_add(1, Ordering::AcqRel);
-        assert!(
-            !self.receive_panics.load(Ordering::Acquire),
-            "synthetic provider receive panic"
-        );
+        self.receive_calls.fetch_add(1);
+        assert!(!self.receive_panics.load(), "synthetic provider receive panic");
         let (lock, ready) = &*self.queue;
         let mut state = lock.lock().expect("queue lock");
         while state.messages.is_empty() && !state.closed && !timeout.is_zero() {
@@ -1020,7 +987,7 @@ impl EventSubscriptionSpi for TestSubscription {
             }
         }
         if let Some(message) = state.messages.pop_front() {
-            self.received_messages.fetch_add(1, Ordering::AcqRel);
+            self.received_messages.fetch_add(1);
             drop(state);
             let gate = self.receive_gate.lock().expect("receive gate lock").take();
             if let Some(gate) = gate {
@@ -1036,10 +1003,7 @@ impl EventSubscriptionSpi for TestSubscription {
     }
 
     fn settle(&mut self, token: &SettlementToken, disposition: DeliveryDisposition) -> Result<(), SpiError> {
-        assert!(
-            !self.settle_panics.load(Ordering::Acquire),
-            "synthetic provider settle panic"
-        );
+        assert!(!self.settle_panics.load(), "synthetic provider settle panic");
         if !token.belongs_to(self.id) {
             return Err(test_spi_error("settle"));
         }
@@ -1081,7 +1045,7 @@ impl EventSubscriptionSpi for TestSubscription {
     }
 
     fn close(&mut self) -> Result<(), SpiError> {
-        let delay = self.close_delay_ms.load(Ordering::Acquire);
+        let delay = self.close_delay_ms.load();
         if delay != 0 {
             thread::sleep(Duration::from_millis(delay as u64));
         }
@@ -1090,10 +1054,10 @@ impl EventSubscriptionSpi for TestSubscription {
         lock.lock().expect("queue lock").closed = true;
         ready.notify_all();
         TestBackend::wait_at_gate(&self.close_gate, "close");
-        if self.close_panics.load(Ordering::Acquire) {
+        if self.close_panics.load() {
             panic_any(PanicPayload);
         }
-        if self.close_fails.load(Ordering::Acquire) {
+        if self.close_fails.load() {
             return Err(test_spi_error("close"));
         }
         Ok(())
@@ -1198,7 +1162,7 @@ fn test_sync_provider_attempt_is_stable_across_handler_retry() {
                         delivery.context().retry_attempt(),
                     ))
                     .expect("observer remains connected");
-                if handler_calls.fetch_add(1, Ordering::AcqRel) == 0 {
+                if handler_calls.fetch_add(1) == 0 {
                     Err(DeliveryError::Handler {
                         source: Box::new(IoError::other("retry locally")),
                     })
@@ -1286,7 +1250,7 @@ fn test_sync_provider_redelivery_attempt_reaches_handler() {
                         delivery.context().retry_attempt(),
                     ))
                     .expect("observer remains connected");
-                if handler_calls.fetch_add(1, Ordering::AcqRel) == 0 {
+                if handler_calls.fetch_add(1) == 0 {
                     Err(DeliveryError::Handler {
                         source: Box::new(IoError::other("request provider redelivery")),
                     })
@@ -1371,12 +1335,12 @@ fn test_sync_error_handler_drop_panic_still_settles_delivery() {
     let source_drop_count = source_drops.clone();
     let _observer = bus.observe_diagnostics(move |diagnostic| {
         if matches!(diagnostic, Diagnostic::InternalFailure { origin, .. } if origin.as_ref() == "owner_panicked") {
-            observed.store(true, Ordering::Release);
+            observed.store(true);
         }
     });
     let options = SubscribeOptions::builder()
         .error_handler(move |_, _| -> FailureDirective {
-            callback_observed.fetch_add(1, Ordering::AcqRel);
+            callback_observed.fetch_add(1);
             panic_any(PanicPayload)
         })
         .build();
@@ -1419,11 +1383,11 @@ fn test_sync_error_handler_drop_panic_still_settles_delivery() {
     received.sort();
     assert_eq!(received, ["continue", "fail", "marked"]);
     let callback_deadline = Instant::now() + Duration::from_secs(2);
-    while callback_count.load(Ordering::Acquire) < 2 && Instant::now() < callback_deadline {
+    while callback_count.load() < 2 && Instant::now() < callback_deadline {
         thread::yield_now();
     }
     assert_eq!(
-        callback_count.load(Ordering::Acquire),
+        callback_count.load(),
         2,
         "each failed delivery reaches the error callback"
     );
@@ -1436,9 +1400,9 @@ fn test_sync_error_handler_drop_panic_still_settles_delivery() {
         3,
         "all deliveries settle after the error callback"
     );
-    assert_eq!(source_drops.load(Ordering::Acquire), 2);
+    assert_eq!(source_drops.load(), 2);
     assert!(
-        !worker_failed.load(Ordering::Acquire),
+        !worker_failed.load(),
         "error handler failure must not escape into owner boundary"
     );
     subscription.cancel().expect("cancel subscription");
@@ -1526,7 +1490,7 @@ fn test_sync_per_key_capability_is_checked_before_spi_subscribe() {
         );
         if accepted {
             let subscription = result.expect("provider supports per-key delivery");
-            assert_eq!(backend.subscribe_calls.load(Ordering::Acquire), 1);
+            assert_eq!(backend.subscribe_calls.load(), 1);
             subscription.cancel().expect("subscription cancels");
         } else {
             assert!(matches!(
@@ -1535,7 +1499,7 @@ fn test_sync_per_key_capability_is_checked_before_spi_subscribe() {
                     capability: "ordering.per_key"
                 }))
             ));
-            assert_eq!(backend.subscribe_calls.load(Ordering::Acquire), 0);
+            assert_eq!(backend.subscribe_calls.load(), 0);
         }
         finish_sync_bus_cleanup(cleanup);
     }
@@ -1548,7 +1512,7 @@ fn test_sync_per_key_capability_is_checked_before_spi_subscribe() {
             |_: Delivery<String>| Ok::<(), DeliveryError>(()),
         )
         .expect("default unordered subscription works without ordering capability");
-    assert_eq!(backend.subscribe_calls.load(Ordering::Acquire), 1);
+    assert_eq!(backend.subscribe_calls.load(), 1);
     subscription.cancel().expect("subscription cancels");
     finish_sync_bus_cleanup(cleanup);
 }
@@ -1601,7 +1565,7 @@ fn test_sync_subscription_capabilities_are_checked_before_spi_subscribe() {
             }
             Err(error) => panic!("expected capability error, got {error}"),
         }
-        assert_eq!(backend.subscribe_calls.load(Ordering::Acquire), 0);
+        assert_eq!(backend.subscribe_calls.load(), 0);
         finish_sync_bus_cleanup(cleanup);
     }
 
@@ -1628,7 +1592,7 @@ fn test_sync_subscription_capabilities_are_checked_before_spi_subscribe() {
             |_: Delivery<String>| Ok::<(), DeliveryError>(()),
         )
         .expect("provider capabilities allow requested options");
-    assert_eq!(backend.subscribe_calls.load(Ordering::Acquire), 1);
+    assert_eq!(backend.subscribe_calls.load(), 1);
     subscription.cancel().expect("subscription cancels");
     finish_sync_bus_cleanup(cleanup);
 }
@@ -2009,7 +1973,7 @@ fn test_panicking_codec_stops_without_settling_the_provider_message() {
     let observed = panic_was_observed.clone();
     let _observer = bus.observe_diagnostics(move |diagnostic| {
         if matches!(diagnostic, Diagnostic::InternalFailure { origin, .. } if origin.as_ref() == "receive_boundary") {
-            observed.store(true, Ordering::Release);
+            observed.store(true);
         }
     });
     let codec = PanickingCodec {
@@ -2028,13 +1992,10 @@ fn test_panicking_codec_stops_without_settling_the_provider_message() {
         None,
     ));
     let deadline = Instant::now() + Duration::from_secs(2);
-    while !panic_was_observed.load(Ordering::Acquire) && Instant::now() < deadline {
+    while !panic_was_observed.load() && Instant::now() < deadline {
         thread::yield_now();
     }
-    assert!(
-        panic_was_observed.load(Ordering::Acquire),
-        "codec panic should be diagnosed"
-    );
+    assert!(panic_was_observed.load(), "codec panic should be diagnosed");
     let _ = bus
         .wait_for_received_deliveries(&encoded_topic, Some(Duration::from_secs(2)))
         .expect("panic path completes its owned delivery");
@@ -2153,7 +2114,7 @@ fn test_encoded_subscription_without_a_resolved_codec_fails_before_spi_subscribe
         error,
         SubscribeError::Capability(CapabilityError::CodecRequired)
     ));
-    assert_eq!(0, backend.subscribe_calls.load(Ordering::Acquire));
+    assert_eq!(0, backend.subscribe_calls.load());
 }
 
 #[test]
@@ -2387,7 +2348,7 @@ fn test_cancelling_subscriber_retry_terminates_its_flow_without_stopping_other_s
                 .expect("valid subscriber ID")
                 .with_options(options),
             move |delivery: Delivery<String>| {
-                attempts_by_cancelled_handler.fetch_add(1, Ordering::AcqRel);
+                attempts_by_cancelled_handler.fetch_add(1);
                 if delivery.payload() == "first" {
                     Err(DeliveryError::Handler {
                         source: Box::new(IoError::other("retry")),
@@ -2404,7 +2365,7 @@ fn test_cancelling_subscriber_retry_terminates_its_flow_without_stopping_other_s
         .subscribe(
             SubscribeRequest::new("independent-subscriber", topic()).expect("valid subscriber ID"),
             move |delivery: Delivery<String>| {
-                independent_attempts.fetch_add(1, Ordering::AcqRel);
+                independent_attempts.fetch_add(1);
                 independent_tx
                     .send(delivery.payload().clone())
                     .expect("independent receiver remains connected");
@@ -2461,11 +2422,11 @@ fn test_cancelling_subscriber_retry_terminates_its_flow_without_stopping_other_s
         .wait_for_received_deliveries(&topic(), Some(Duration::from_secs(2)))
         .expect("received deliveries complete");
     assert_eq!(
-        attempts.load(Ordering::Acquire),
+        attempts.load(),
         1,
         "a cancelled shared token rejects later attempts before invoking the handler"
     );
-    assert_eq!(attempts_by_independent_handler.load(Ordering::Acquire), 2);
+    assert_eq!(attempts_by_independent_handler.load(), 2);
     assert_eq!(
         backend
             .settlement_dispositions()
@@ -2553,7 +2514,7 @@ fn test_sync_settlement_failure_retries_same_token_without_rerunning_handler() {
         .subscribe(
             SubscribeRequest::new("sync-settlement-retry", topic()).expect("valid subscriber ID"),
             move |_: Delivery<String>| {
-                handled_by_callback.fetch_add(1, Ordering::SeqCst);
+                handled_by_callback.seq_cst().fetch_add(1);
                 Ok(())
             },
         )
@@ -2571,7 +2532,7 @@ fn test_sync_settlement_failure_retries_same_token_without_rerunning_handler() {
         2,
         "settlement must retry after provider error"
     );
-    assert_eq!(handled.load(Ordering::SeqCst), 1, "retry must not invoke handler again");
+    assert_eq!(handled.load_seq_cst(), 1, "retry must not invoke handler again");
     assert_eq!(
         backend.settlement_calls(),
         2,
@@ -2636,10 +2597,10 @@ fn test_sync_replaced_settlement_error_drop_panic_does_not_interrupt_retry() {
     assert_eq!(error_kind, "settlement_failure");
     assert_eq!(backend.settlement_calls(), 2);
     let drop_deadline = Instant::now() + Duration::from_secs(2);
-    while source_drops.load(Ordering::Acquire) == 0 && Instant::now() < drop_deadline {
+    while source_drops.load() == 0 && Instant::now() < drop_deadline {
         thread::yield_now();
     }
-    assert_eq!(source_drops.load(Ordering::Acquire), 1);
+    assert_eq!(source_drops.load(), 1);
     assert!(matches!(
         subscription.terminal_failure().as_deref(),
         Some(SubscriptionStopReason::Settlement { attempts: 2, .. })
@@ -2656,7 +2617,7 @@ fn test_sync_confirmed_settlement_continues_after_resource_drop_panic() {
     struct PanickingToken(Arc<AtomicUsize>);
     impl Drop for PanickingToken {
         fn drop(&mut self) {
-            self.0.fetch_add(1, Ordering::SeqCst);
+            self.0.seq_cst().fetch_add(1);
             panic!("confirmed token drop probe");
         }
     }
@@ -2684,7 +2645,7 @@ fn test_sync_confirmed_settlement_continues_after_resource_drop_panic() {
                 .unwrap()
                 .with_options(options),
             move |_: Delivery<CleanupPayload>| {
-                observed_handled.fetch_add(1, Ordering::SeqCst);
+                observed_handled.seq_cst().fetch_add(1);
                 Ok(())
             },
         )
@@ -2724,17 +2685,17 @@ fn test_sync_confirmed_settlement_continues_after_resource_drop_panic() {
 
     let deadline = Instant::now() + Duration::from_secs(2);
     while (backend.settlement_calls() < 2
-        || handled.load(Ordering::SeqCst) < 2
-        || token_drops.load(Ordering::SeqCst) < 2
-        || payload_drops.load(Ordering::SeqCst) < 2)
+        || handled.load_seq_cst() < 2
+        || token_drops.load_seq_cst() < 2
+        || payload_drops.load_seq_cst() < 2)
         && Instant::now() < deadline
     {
         thread::sleep(Duration::from_millis(2));
     }
     assert_eq!(backend.settlement_calls(), 2);
-    assert_eq!(handled.load(Ordering::SeqCst), 2);
-    assert_eq!(token_drops.load(Ordering::SeqCst), 2);
-    assert_eq!(payload_drops.load(Ordering::SeqCst), 2);
+    assert_eq!(handled.load_seq_cst(), 2);
+    assert_eq!(token_drops.load_seq_cst(), 2);
+    assert_eq!(payload_drops.load_seq_cst(), 2);
     assert_eq!(subscription.delivery_metrics().metrics.completed, 2);
     let origins = diagnostics.lock().unwrap().clone();
     assert!(origins.contains(&"confirmed_settlement_token_drop".to_owned()));
@@ -2773,7 +2734,7 @@ fn test_sync_settlement_success_after_retry_drop_panic_keeps_receiving() {
         .subscribe(
             SubscribeRequest::new("sync-success-retry-drop-panic", topic()).expect("request"),
             move |_: Delivery<String>| {
-                observed.fetch_add(1, Ordering::SeqCst);
+                observed.seq_cst().fetch_add(1);
                 Ok(())
             },
         )
@@ -2789,19 +2750,17 @@ fn test_sync_settlement_success_after_retry_drop_panic_keeps_receiving() {
         state.fail_settle_always = false;
     }
     let retry_deadline = Instant::now() + Duration::from_secs(2);
-    while (backend.settlement_calls() < 2 || source_drops.load(Ordering::Acquire) == 0)
-        && Instant::now() < retry_deadline
-    {
+    while (backend.settlement_calls() < 2 || source_drops.load() == 0) && Instant::now() < retry_deadline {
         thread::sleep(Duration::from_millis(2));
     }
     assert_eq!(backend.settlement_calls(), 2);
-    assert_eq!(source_drops.load(Ordering::Acquire), 1);
+    assert_eq!(source_drops.load(), 1);
     backend.enqueue_marked(subscription.id());
     let handler_deadline = Instant::now() + Duration::from_secs(2);
-    while handled.load(Ordering::Acquire) < 2 && Instant::now() < handler_deadline {
+    while handled.load() < 2 && Instant::now() < handler_deadline {
         thread::sleep(Duration::from_millis(2));
     }
-    assert_eq!(handled.load(Ordering::Acquire), 2, "worker continues after retry");
+    assert_eq!(handled.load(), 2, "worker continues after retry");
     let settlement_deadline = Instant::now() + Duration::from_secs(2);
     while backend.settlement_calls() < 3 && Instant::now() < settlement_deadline {
         thread::sleep(Duration::from_millis(2));
@@ -2832,7 +2791,7 @@ fn test_sync_permanent_settlement_stops_automatically_and_closes_receiver() {
         .subscribe(
             SubscribeRequest::new("sync-permanent-settlement-failure", topic()).expect("valid subscriber ID"),
             move |_: Delivery<String>| {
-                handled_by_callback.fetch_add(1, Ordering::SeqCst);
+                handled_by_callback.seq_cst().fetch_add(1);
                 Ok(())
             },
         )
@@ -2865,7 +2824,7 @@ fn test_sync_permanent_settlement_stops_automatically_and_closes_receiver() {
         &subscription.terminal_failure().expect("retained first reason")
     ));
     assert_eq!(backend.close_calls(), 1);
-    assert_eq!(handled.load(Ordering::SeqCst), 1);
+    assert_eq!(handled.load_seq_cst(), 1);
     finish_sync_bus_cleanup(cleanup);
 }
 
@@ -2877,7 +2836,7 @@ struct CleanupPayload {
 impl Drop for CleanupPayload {
     fn drop(&mut self) {
         if let Some(drops) = &self.cleanup_drops
-            && drops.fetch_add(1, Ordering::AcqRel) < 2
+            && drops.fetch_add(1) < 2
         {
             panic!("final payload drop probe");
         }
@@ -3017,7 +2976,7 @@ fn test_sync_final_cleanup_releases_two_panicking_deliveries() {
             ..
         }))
     ));
-    assert_eq!(cleanup_drops.load(Ordering::Acquire), 2);
+    assert_eq!(cleanup_drops.load(), 2);
     assert_eq!(backend.settlement_calls(), 1);
     assert_eq!(backend.close_calls(), 1);
     assert_eq!(subscription.delivery_metrics().metrics.abandoned_ephemeral, 3);
@@ -3042,7 +3001,7 @@ fn test_sync_final_cleanup_releases_panicking_payload_and_token_of_one_delivery(
     impl Drop for PanickingToken {
         fn drop(&mut self) {
             if let Some(drops) = &self.0 {
-                drops.fetch_add(1, Ordering::SeqCst);
+                drops.seq_cst().fetch_add(1);
                 panic!("final token drop probe");
             }
         }
@@ -3166,8 +3125,8 @@ fn test_sync_final_cleanup_releases_panicking_payload_and_token_of_one_delivery(
             ..
         }))
     ));
-    assert_eq!(payload_drops.load(Ordering::SeqCst), 1);
-    assert_eq!(token_drops.load(Ordering::SeqCst), 1);
+    assert_eq!(payload_drops.load_seq_cst(), 1);
+    assert_eq!(token_drops.load_seq_cst(), 1);
     assert_eq!(backend.settlement_calls(), 1);
     assert_eq!(backend.close_calls(), 1);
     assert_eq!(subscription.delivery_metrics().metrics.abandoned_ephemeral, 2);
@@ -3350,7 +3309,7 @@ fn test_saturated_scheduler_reserves_owned_capacity_before_receive_and_loses_no_
                 .expect("valid ID")
                 .with_options(options),
             move |_| {
-                let index = calls_by_handler.fetch_add(1, Ordering::AcqRel);
+                let index = calls_by_handler.fetch_add(1);
                 if index == 0 {
                     gate_by_handler.wait();
                 }
@@ -3362,14 +3321,10 @@ fn test_saturated_scheduler_reserves_owned_capacity_before_receive_and_loses_no_
         .publish(request_with_key("active", "same-key"))
         .expect("publish active");
     let deadline = Instant::now() + Duration::from_secs(2);
-    while calls.load(Ordering::Acquire) == 0 && Instant::now() < deadline {
+    while calls.load() == 0 && Instant::now() < deadline {
         thread::yield_now();
     }
-    assert_eq!(
-        calls.load(Ordering::Acquire),
-        1,
-        "first delivery occupies the only worker"
-    );
+    assert_eq!(calls.load(), 1, "first delivery occupies the only worker");
     for payload in ["queued", "handoff", "provider-buffered"] {
         let _ = bus
             .publish(request_with_key(payload, "same-key"))
@@ -3400,7 +3355,7 @@ fn test_saturated_scheduler_reserves_owned_capacity_before_receive_and_loses_no_
     let _ = bus
         .wait_for_received_deliveries(&topic(), Some(Duration::from_secs(2)))
         .expect("all messages settle after capacity returns");
-    assert_eq!(calls.load(Ordering::Acquire), 4);
+    assert_eq!(calls.load(), 4);
     assert_eq!(backend.settlement_calls(), 4);
     subscription.cancel().expect("cancel");
     let _ = bus.shutdown(ShutdownMode::Immediate).expect("shutdown");
@@ -3423,7 +3378,7 @@ fn test_owned_waiting_delivery_starts_only_after_its_key_lane_is_free() {
                 .expect("valid ID")
                 .with_options(options),
             move |_| {
-                if calls_by_handler.fetch_add(1, Ordering::AcqRel) == 0 {
+                if calls_by_handler.fetch_add(1) == 0 {
                     first_gate_by_handler.wait();
                 } else {
                     second_started_tx
@@ -3438,14 +3393,10 @@ fn test_owned_waiting_delivery_starts_only_after_its_key_lane_is_free() {
         .publish(request_with_key("first", "same-key"))
         .expect("publish first");
     let deadline = Instant::now() + Duration::from_secs(2);
-    while calls.load(Ordering::Acquire) == 0 && Instant::now() < deadline {
+    while calls.load() == 0 && Instant::now() < deadline {
         thread::yield_now();
     }
-    assert_eq!(
-        calls.load(Ordering::Acquire),
-        1,
-        "first handler occupies its ordering key"
-    );
+    assert_eq!(calls.load(), 1, "first handler occupies its ordering key");
     let _ = bus
         .publish(request_with_key("second", "same-key"))
         .expect("publish second");
@@ -3458,11 +3409,7 @@ fn test_owned_waiting_delivery_starts_only_after_its_key_lane_is_free() {
         2,
         "the second received message consumes an owned credit"
     );
-    assert_eq!(
-        calls.load(Ordering::Acquire),
-        1,
-        "same-key waiting work cannot start another handler"
-    );
+    assert_eq!(calls.load(), 1, "same-key waiting work cannot start another handler");
 
     first_gate.release();
     second_started_rx
@@ -3471,7 +3418,7 @@ fn test_owned_waiting_delivery_starts_only_after_its_key_lane_is_free() {
     let _ = bus
         .wait_for_received_deliveries(&topic(), Some(Duration::from_secs(2)))
         .expect("both messages settle");
-    assert_eq!(calls.load(Ordering::Acquire), 2);
+    assert_eq!(calls.load(), 2);
     assert_eq!(backend.settlement_calls(), 2);
     subscription.cancel().expect("cancel");
     let _ = bus.shutdown(ShutdownMode::Immediate).expect("shutdown");
@@ -3493,7 +3440,7 @@ fn test_cancel_requeues_admitted_waiting_jobs_before_waiting_for_active_handler(
                 .expect("valid ID")
                 .with_options(options),
             move |_| {
-                if calls_by_handler.fetch_add(1, Ordering::AcqRel) == 0 {
+                if calls_by_handler.fetch_add(1) == 0 {
                     first_gate_by_handler.wait();
                 }
             },
@@ -3504,7 +3451,7 @@ fn test_cancel_requeues_admitted_waiting_jobs_before_waiting_for_active_handler(
         .publish(request_with_key("active", "same-key"))
         .expect("publish active");
     let deadline = Instant::now() + Duration::from_secs(2);
-    while calls.load(Ordering::Acquire) == 0 && Instant::now() < deadline {
+    while calls.load() == 0 && Instant::now() < deadline {
         thread::yield_now();
     }
     let _ = bus
@@ -3528,11 +3475,7 @@ fn test_cancel_requeues_admitted_waiting_jobs_before_waiting_for_active_handler(
         thread::yield_now();
     }
     assert_eq!(backend.settlement_dispositions(), [DeliveryDisposition::Retry]);
-    assert_eq!(
-        calls.load(Ordering::Acquire),
-        1,
-        "queued handler is requeued without starting"
-    );
+    assert_eq!(calls.load(), 1, "queued handler is requeued without starting");
 
     first_gate.release();
     cancelled_rx
@@ -3540,7 +3483,7 @@ fn test_cancel_requeues_admitted_waiting_jobs_before_waiting_for_active_handler(
         .expect("cancel completes")
         .expect("cancel succeeds");
     cancel_thread.join().expect("cancel thread exits");
-    assert_eq!(calls.load(Ordering::Acquire), 1);
+    assert_eq!(calls.load(), 1);
     assert_eq!(backend.settlement_calls(), 2);
     subscription.cancel().expect("repeated cancel observes completion");
     let _ = bus.shutdown(ShutdownMode::Immediate).expect("shutdown");
@@ -3562,7 +3505,7 @@ fn test_graceful_shutdown_drains_every_owned_delivery() {
                 .expect("valid ID")
                 .with_options(options),
             move |_| {
-                if calls_by_handler.fetch_add(1, Ordering::AcqRel) == 0 {
+                if calls_by_handler.fetch_add(1) == 0 {
                     first_gate_by_handler.wait();
                 }
             },
@@ -3574,10 +3517,10 @@ fn test_graceful_shutdown_drains_every_owned_delivery() {
             .expect("publish delivery");
         if payload == "active" {
             let deadline = Instant::now() + Duration::from_secs(2);
-            while calls.load(Ordering::Acquire) == 0 && Instant::now() < deadline {
+            while calls.load() == 0 && Instant::now() < deadline {
                 thread::yield_now();
             }
-            assert_eq!(calls.load(Ordering::Acquire), 1, "first handler becomes active");
+            assert_eq!(calls.load(), 1, "first handler becomes active");
         }
     }
     let receive_deadline = Instant::now() + Duration::from_secs(2);
@@ -3610,11 +3553,7 @@ fn test_graceful_shutdown_drains_every_owned_delivery() {
         .expect("shutdown completes")
         .expect("shutdown succeeds");
     shutdown_thread.join().expect("shutdown thread exits");
-    assert_eq!(
-        calls.load(Ordering::Acquire),
-        3,
-        "graceful mode drains all owned handlers"
-    );
+    assert_eq!(calls.load(), 3, "graceful mode drains all owned handlers");
     let dispositions = backend.settlement_dispositions();
     assert_eq!(
         dispositions
@@ -3648,7 +3587,7 @@ fn test_immediate_shutdown_requeues_queued_deliveries_without_starting_handlers(
                 .expect("valid ID")
                 .with_options(options),
             move |_| {
-                if calls_by_handler.fetch_add(1, Ordering::AcqRel) == 0 {
+                if calls_by_handler.fetch_add(1) == 0 {
                     gate_by_handler.wait();
                 }
             },
@@ -3658,10 +3597,10 @@ fn test_immediate_shutdown_requeues_queued_deliveries_without_starting_handlers(
         .publish(request_with_key("active", "same-key"))
         .expect("publish active");
     let deadline = Instant::now() + Duration::from_secs(2);
-    while calls.load(Ordering::Acquire) == 0 && Instant::now() < deadline {
+    while calls.load() == 0 && Instant::now() < deadline {
         thread::yield_now();
     }
-    assert_eq!(calls.load(Ordering::Acquire), 1);
+    assert_eq!(calls.load(), 1);
     let _ = bus
         .publish(request_with_key("queued-one", "same-key"))
         .expect("publish queued one");
@@ -3692,7 +3631,7 @@ fn test_immediate_shutdown_requeues_queued_deliveries_without_starting_handlers(
         .expect("shutdown completes")
         .expect("shutdown succeeds");
     shutdown_thread.join().expect("shutdown thread exits");
-    assert_eq!(calls.load(Ordering::Acquire), 1, "queued handlers never start");
+    assert_eq!(calls.load(), 1, "queued handlers never start");
     let dispositions = backend.settlement_dispositions();
     assert_eq!(
         dispositions
@@ -3822,7 +3761,7 @@ fn test_subscriber_interceptor_and_error_handler_wrap_each_failed_retry_attempt(
                 .expect("valid ID")
                 .with_options(options),
             move |_| {
-                let attempt = handler_counter.fetch_add(1, Ordering::AcqRel);
+                let attempt = handler_counter.fetch_add(1);
                 handler_log.lock().expect("test setup succeeds").push(if attempt == 0 {
                     "handler-1"
                 } else {
@@ -3851,7 +3790,7 @@ fn test_subscriber_interceptor_and_error_handler_wrap_each_failed_retry_attempt(
         *calls.lock().expect("test mutex is not poisoned"),
         ["before", "handler-1", "after", "error", "before", "handler-2", "after"]
     );
-    assert_eq!(handler_calls.load(Ordering::Acquire), 2);
+    assert_eq!(handler_calls.load(), 2);
     let dispositions = backend.settlement_dispositions();
     assert_eq!(
         dispositions
@@ -4366,7 +4305,7 @@ fn test_immediate_shutdown_waits_for_active_delivery_and_settlement_before_provi
                         .build(),
                 ),
             move |_| {
-                if calls_by_handler.fetch_add(1, Ordering::AcqRel) == 0 {
+                if calls_by_handler.fetch_add(1) == 0 {
                     started_tx.send(()).expect("test receiver remains alive");
                     release_rx
                         .lock()
@@ -4423,7 +4362,7 @@ fn test_immediate_shutdown_waits_for_active_delivery_and_settlement_before_provi
             .count(),
         1
     );
-    assert_eq!(calls.load(Ordering::Acquire), 1);
+    assert_eq!(calls.load(), 1);
     assert!(queued_handler_rx.try_recv().is_err());
     assert_eq!(backend.close_calls(), 1);
     assert_eq!(backend.shutdown_calls(), 1);
@@ -4510,7 +4449,7 @@ fn test_natural_provider_close_waits_for_admitted_key_lane_jobs_and_releases_sch
                 .expect("valid ID")
                 .with_options(options),
             move |_| {
-                if calls_by_handler.fetch_add(1, Ordering::AcqRel) == 0 {
+                if calls_by_handler.fetch_add(1) == 0 {
                     first_gate_by_handler.wait();
                 } else {
                     second_done_tx.send(()).expect("second handler receiver remains alive");
@@ -4522,7 +4461,7 @@ fn test_natural_provider_close_waits_for_admitted_key_lane_jobs_and_releases_sch
         .publish(request_with_key("active", "same-key"))
         .expect("publish active");
     let deadline = Instant::now() + Duration::from_secs(2);
-    while calls.load(Ordering::Acquire) == 0 && Instant::now() < deadline {
+    while calls.load() == 0 && Instant::now() < deadline {
         thread::yield_now();
     }
     let _ = bus
@@ -4546,7 +4485,7 @@ fn test_natural_provider_close_waits_for_admitted_key_lane_jobs_and_releases_sch
         thread::yield_now();
     }
     assert_eq!(backend.close_calls(), 1, "natural close waits for scheduler completion");
-    assert_eq!(calls.load(Ordering::Acquire), 2);
+    assert_eq!(calls.load(), 2);
     assert_eq!(backend.settlement_calls(), 2);
     let cleanup_deadline = Instant::now() + Duration::from_secs(2);
     let probe_subscription = loop {
@@ -4685,7 +4624,7 @@ fn immediate_shutdown_receive_race(capability: SettlementCapabilities) -> (Vec<D
         .subscribe(
             SubscribeRequest::new("receive-shutdown-race", topic()).expect("valid ID"),
             move |_| {
-                if calls_by_handler.fetch_add(1, Ordering::AcqRel) == 0 {
+                if calls_by_handler.fetch_add(1) == 0 {
                     handler_started_tx
                         .send(())
                         .expect("handler-start receiver remains alive");
@@ -4748,7 +4687,7 @@ fn immediate_shutdown_receive_race(capability: SettlementCapabilities) -> (Vec<D
         repeated_report.provider_may_have_abandoned_deliveries,
         report.provider_may_have_abandoned_deliveries
     );
-    assert_eq!(calls.load(Ordering::Acquire), 1);
+    assert_eq!(calls.load(), 1);
     assert!(queued_handler_rx.try_recv().is_err());
     (
         backend.settlement_dispositions(),
@@ -4850,7 +4789,7 @@ fn test_diagnostic_observers_receive_terminal_delivery_failures_and_isolate_pani
     let observed_by_callback = observed.clone();
     let observer = bus.observe_diagnostics(move |diagnostic| {
         if matches!(diagnostic, Diagnostic::DeliveryFailed { .. }) {
-            observed_by_callback.fetch_add(1, Ordering::AcqRel);
+            observed_by_callback.fetch_add(1);
             diagnostic_tx.send(()).expect("test receiver remains alive");
         }
     });
@@ -4872,7 +4811,7 @@ fn test_diagnostic_observers_receive_terminal_delivery_failures_and_isolate_pani
     let _ = bus
         .wait_for_received_deliveries(&topic(), Some(Duration::from_secs(2)))
         .expect("diagnosed delivery has completed");
-    assert_eq!(observed.load(Ordering::Acquire), 1);
+    assert_eq!(observed.load(), 1);
 
     drop((subscription, observer, panic_observer));
     let _ = bus.shutdown(ShutdownMode::Immediate).expect("shutdown");
@@ -4909,7 +4848,7 @@ fn test_sync_observer_snapshot_survives_drop_during_publish_interceptor() {
     let handle = bus.observe_diagnostics(move |diagnostic| {
         let _capture = &callback_probe;
         if matches!(diagnostic, Diagnostic::AdmissionRejected { .. }) {
-            count_for_callback.fetch_add(1, Ordering::AcqRel);
+            count_for_callback.fetch_add(1);
         }
     });
     *handle_slot.lock().unwrap() = Some(handle);
@@ -4927,17 +4866,17 @@ fn test_sync_observer_snapshot_survives_drop_during_publish_interceptor() {
         })
         .build();
 
-    assert_eq!(callback_count.load(Ordering::Acquire), 0);
+    assert_eq!(callback_count.load(), 0);
     let _ = bus
         .publish(request("snapshot-selected".into()).with_options(options))
         .expect("publish succeeds");
-    assert_eq!(callback_count.load(Ordering::Acquire), 1);
+    assert_eq!(callback_count.load(), 1);
     assert!(probe_weak.upgrade().is_none(), "completed snapshot releases captures");
 
     let _ = bus
         .publish(request("after-snapshot".into()))
         .expect("later publish succeeds");
-    assert_eq!(callback_count.load(Ordering::Acquire), 1);
+    assert_eq!(callback_count.load(), 1);
     finish_sync_bus_cleanup(cleanup);
 }
 
@@ -5063,7 +5002,7 @@ fn test_retry_directive_is_subject_to_qubit_retry_policy_and_abort_is_not_overri
         )
         .retry_rule(|_: &AttemptFailure<DeliveryAttemptError>, _: &RetryContext| RetryDecision::Retry)
         .error_handler(move |_, _| {
-            callbacks_by_handler.fetch_add(1, Ordering::AcqRel);
+            callbacks_by_handler.fetch_add(1);
             FailureDirective::Retry
         })
         .build();
@@ -5073,7 +5012,7 @@ fn test_retry_directive_is_subject_to_qubit_retry_policy_and_abort_is_not_overri
                 .expect("valid ID")
                 .with_options(options),
             move |_| {
-                if attempts_by_handler.fetch_add(1, Ordering::AcqRel) == 0 {
+                if attempts_by_handler.fetch_add(1) == 0 {
                     Err(DeliveryError::Handler {
                         source: Box::new(IoError::other("retry once")),
                     })
@@ -5092,8 +5031,8 @@ fn test_retry_directive_is_subject_to_qubit_retry_policy_and_abort_is_not_overri
     let _ = bus
         .wait_for_received_deliveries(&topic(), Some(Duration::from_secs(2)))
         .expect("retry flow completes");
-    assert_eq!(attempts.load(Ordering::Acquire), 2);
-    assert_eq!(error_callbacks.load(Ordering::Acquire), 1);
+    assert_eq!(attempts.load(), 2);
+    assert_eq!(error_callbacks.load(), 1);
     assert_eq!(backend.settlement_dispositions(), [DeliveryDisposition::Accept]);
     subscription.cancel().expect("cancel");
     let _ = bus.shutdown(ShutdownMode::Immediate).expect("shutdown");
@@ -5113,7 +5052,7 @@ fn test_retry_directive_is_subject_to_qubit_retry_policy_and_abort_is_not_overri
         )
         .retry_rule(|_: &AttemptFailure<DeliveryAttemptError>, _: &RetryContext| RetryDecision::Retry)
         .error_handler(move |_, _| {
-            callbacks_by_handler.fetch_add(1, Ordering::AcqRel);
+            callbacks_by_handler.fetch_add(1);
             FailureDirective::Discard
         })
         .build();
@@ -5124,7 +5063,7 @@ fn test_retry_directive_is_subject_to_qubit_retry_policy_and_abort_is_not_overri
                 .with_options(options),
             move |_| {
                 entered_tx.send(()).expect("test receiver remains alive");
-                attempts_by_handler.fetch_add(1, Ordering::AcqRel);
+                attempts_by_handler.fetch_add(1);
                 Err(DeliveryError::Handler {
                     source: Box::new(IoError::other("discard now")),
                 })
@@ -5136,8 +5075,8 @@ fn test_retry_directive_is_subject_to_qubit_retry_policy_and_abort_is_not_overri
     let _ = bus
         .wait_for_received_deliveries(&topic(), Some(Duration::from_secs(2)))
         .expect("discard reaches terminal state");
-    assert_eq!(attempts.load(Ordering::Acquire), 1);
-    assert_eq!(callbacks.load(Ordering::Acquire), 1);
+    assert_eq!(attempts.load(), 1);
+    assert_eq!(callbacks.load(), 1);
     assert!(backend.settlement_dispositions().contains(&DeliveryDisposition::Reject));
     subscription.cancel().expect("cancel");
     let _ = bus.shutdown(ShutdownMode::Immediate).expect("shutdown");
@@ -5205,7 +5144,7 @@ fn test_partial_dead_letter_admission_is_not_republished() {
     let _observer = bus.observe_diagnostics(move |diagnostic| {
         if matches!(diagnostic, Diagnostic::InternalFailure { origin, .. } if origin.as_ref() == "dead_letter_partial")
         {
-            observed_partial_by_callback.store(true, Ordering::Release);
+            observed_partial_by_callback.store(true);
         }
     });
     let options = SubscribeOptions::builder()
@@ -5235,14 +5174,12 @@ fn test_partial_dead_letter_admission_is_not_republished() {
         .publish(request("partial-dead-letter-me".into()))
         .expect("original publish succeeds");
     let deadline = Instant::now() + Duration::from_secs(2);
-    while (!observed_partial.load(Ordering::Acquire)
-        || backend.publish_calls() < 2
-        || backend.settlement_dispositions().is_empty())
+    while (!observed_partial.load() || backend.publish_calls() < 2 || backend.settlement_dispositions().is_empty())
         && Instant::now() < deadline
     {
         thread::yield_now();
     }
-    assert!(observed_partial.load(Ordering::Acquire));
+    assert!(observed_partial.load());
     assert_eq!(
         backend.publish_calls(),
         2,
@@ -5447,8 +5384,8 @@ fn test_sync_dead_letter_record_survives_handler_error_display_panic() {
         dead_letter_publish < source_reject,
         "publish precedes source settlement"
     );
-    assert_eq!(displays.load(Ordering::SeqCst), 2);
-    assert_eq!(drops.load(Ordering::SeqCst), 2);
+    assert_eq!(displays.load_seq_cst(), 2);
+    assert_eq!(drops.load_seq_cst(), 2);
     source_subscription.cancel().expect("cancel source");
     dead_letter_subscription.cancel().expect("cancel inspector");
     let _ = bus.shutdown(ShutdownMode::Immediate).expect("shutdown");
@@ -5506,8 +5443,8 @@ fn test_sync_dead_letter_publish_display_panic_preserves_forward_failure_path() 
             .iter()
             .any(|(origin, _)| origin == "owner_panicked")
     );
-    assert_eq!(backend.publish_error_displays.load(Ordering::SeqCst), 1);
-    assert_eq!(backend.publish_error_drops.load(Ordering::SeqCst), 1);
+    assert_eq!(backend.publish_error_displays.load_seq_cst(), 1);
+    assert_eq!(backend.publish_error_drops.load_seq_cst(), 1);
     let report = bus.shutdown(ShutdownMode::Immediate).expect("shutdown");
     assert_eq!(report.known_abandoned_deliveries, 1);
 }
@@ -5528,7 +5465,7 @@ fn test_inbound_dead_letter_marker_prevents_recursive_sync_dead_letter_publish()
                 .expect("valid ID")
                 .with_options(options),
             move |delivery: Delivery<String>| {
-                observed_by_handler.store(delivery.context().is_dead_letter(), Ordering::SeqCst);
+                observed_by_handler.store_seq_cst(delivery.context().is_dead_letter());
                 handler_tx.send(()).expect("test receiver remains alive");
                 Err(DeliveryError::Handler {
                     source: Box::new(IoError::other("handler failed")),
@@ -5543,7 +5480,7 @@ fn test_inbound_dead_letter_marker_prevents_recursive_sync_dead_letter_publish()
     let _ = bus
         .wait_for_received_deliveries(&topic(), Some(Duration::from_secs(2)))
         .expect("marked delivery completes");
-    assert!(observed.load(Ordering::SeqCst));
+    assert!(observed.load_seq_cst());
     assert_eq!(backend.publish_calls(), 0);
     assert_eq!(backend.settlement_dispositions(), [DeliveryDisposition::Reject]);
     subscription.cancel().expect("cancel");
@@ -5635,7 +5572,7 @@ fn test_sync_handler_error_and_untransferred_token_drop_panics_are_isolated() {
     struct TokenDropPanic(Arc<AtomicUsize>);
     impl Drop for TokenDropPanic {
         fn drop(&mut self) {
-            self.0.fetch_add(1, Ordering::AcqRel);
+            self.0.fetch_add(1);
             panic!("untransferred settlement token state drop panic");
         }
     }
@@ -5735,8 +5672,8 @@ fn test_sync_handler_error_and_untransferred_token_drop_panics_are_isolated() {
         qubit_event_bus::WaitOutcome::Idle
     );
 
-    assert_eq!(error_drops.load(Ordering::Acquire), 1);
-    assert_eq!(token_drops.load(Ordering::Acquire), 1);
+    assert_eq!(error_drops.load(), 1);
+    assert_eq!(token_drops.load(), 1);
     assert_eq!(backend.settlement_calls(), 0);
     let diagnostics = diagnostics.lock().expect("diagnostics");
     assert!(diagnostics.iter().any(|origin| origin == "handler_error_drop"));
@@ -6110,7 +6047,7 @@ fn test_accept_only_handler_failure_with_foreign_token_stops() {
         .subscribe(
             SubscribeRequest::new("accept-only-foreign-handler", topic()).expect("request"),
             move |_: Delivery<String>| {
-                starts_by_handler.fetch_add(1, Ordering::SeqCst);
+                starts_by_handler.seq_cst().fetch_add(1);
                 let _ = started_tx.send(());
                 Err(DeliveryError::Handler {
                     source: Box::new(IoError::other("handler failed")),
@@ -6170,7 +6107,7 @@ fn test_accept_only_handler_failure_with_foreign_token_stops() {
     assert_eq!(*attempts, 0);
     assert_eq!(*termination, SettlementTermination::InvalidToken);
     assert!(Arc::ptr_eq(terminal_error, &error));
-    assert_eq!(starts.load(Ordering::SeqCst), 1);
+    assert_eq!(starts.load_seq_cst(), 1);
     assert!(started_rx.try_recv().is_err(), "no later handler starts");
     assert_eq!(backend.settlement_calls(), 0);
     subscription.cancel().expect("cleanup");
@@ -6263,8 +6200,8 @@ fn test_sync_decode_display_panic_still_rejects_bad_message() {
     assert_eq!(handler_rx.try_recv(), Err(mpsc::TryRecvError::Empty));
     assert_eq!(backend.settlement_dispositions(), [DeliveryDisposition::Reject]);
     assert_eq!(backend.settlement_token_states(), ["decode-bad-token"]);
-    assert_eq!(displays.load(Ordering::SeqCst), 1);
-    assert_eq!(drops.load(Ordering::SeqCst), 1);
+    assert_eq!(displays.load_seq_cst(), 1);
+    assert_eq!(drops.load_seq_cst(), 1);
 
     enqueue("decode-good", "decode-good-token", b"healthy");
     assert_eq!(
@@ -6568,7 +6505,7 @@ fn test_sync_stopped_handler_requeues_even_when_middleware_swallows_error() {
                 .expect("request")
                 .with_options(options),
             move |_: Delivery<String>| {
-                handler_calls.fetch_add(1, Ordering::SeqCst);
+                handler_calls.seq_cst().fetch_add(1);
             },
         )
         .expect("subscribe"),
@@ -6595,7 +6532,7 @@ fn test_sync_stopped_handler_requeues_even_when_middleware_swallows_error() {
         .expect("cancellation returns")
         .expect("cancel");
     canceller.join().expect("canceller exits");
-    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    assert_eq!(calls.load_seq_cst(), 0);
     assert_eq!(backend.settlement_dispositions(), [DeliveryDisposition::Retry]);
     assert_eq!(subscription.delivery_metrics().metrics.handler_duration_count, 0);
     finish_sync_bus_cleanup(cleanup);

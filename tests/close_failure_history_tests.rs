@@ -9,10 +9,9 @@
 
 mod support;
 
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::io::Error;
 use std::sync::Arc;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use qubit_event_bus::AsyncEventBus;
@@ -63,7 +62,7 @@ impl EventBusSpi for SyncCloseFailingBus {
     }
 
     fn shutdown(&self, _: ShutdownMode) -> Result<ShutdownOutcome, SpiError> {
-        self.shutdown_calls.fetch_add(1, Ordering::AcqRel);
+        self.shutdown_calls.fetch_add(1);
         Ok(ShutdownOutcome::TimedOut)
     }
 }
@@ -118,7 +117,7 @@ impl AsyncEventBusSpi for AsyncCloseFailingBus {
     }
 
     fn shutdown<'a>(&'a self, _: ShutdownMode) -> SpiFuture<'a, Result<ShutdownOutcome, SpiError>> {
-        self.shutdown_calls.fetch_add(1, Ordering::AcqRel);
+        self.shutdown_calls.fetch_add(1);
         Box::pin(async { Ok(ShutdownOutcome::TimedOut) })
     }
 }
@@ -138,7 +137,7 @@ impl AsyncEventSubscriptionSpi for AsyncCloseFailingReceiver {
     }
 
     fn close<'a>(&'a mut self) -> SpiFuture<'a, Result<(), SpiError>> {
-        let attempt = self.close_attempts.fetch_add(1, Ordering::AcqRel);
+        let attempt = self.close_attempts.fetch_add(1);
         let subscriber_id = self.subscriber_id.clone();
         Box::pin(async move {
             if attempt == 0 {
@@ -209,13 +208,13 @@ fn test_sync_close_failure_history_is_bounded_and_counted() {
     assert_eq!(report.outcome, ShutdownOutcome::TimedOut);
     assert_eq!(report.known_abandoned_deliveries, 0);
     assert_eq!(bus.shutdown_report(), Some(report));
-    assert_eq!(shutdown_calls.load(Ordering::Acquire), 1);
+    assert_eq!(shutdown_calls.load(), 1);
     assert!(matches!(
         bus.shutdown(ShutdownMode::Immediate),
         Err(ShutdownError::SubscriptionClose(_))
     ));
     assert_eq!(
-        shutdown_calls.load(Ordering::Acquire),
+        shutdown_calls.load(),
         1,
         "reading or repeating shutdown must not call SPI again"
     );
@@ -266,13 +265,13 @@ fn test_async_close_failure_history_is_bounded_and_counted() {
         assert_eq!(report.outcome, ShutdownOutcome::TimedOut);
         assert_eq!(report.known_abandoned_deliveries, 0);
         assert_eq!(bus.shutdown_report(), Some(report));
-        assert_eq!(shutdown_calls.load(Ordering::Acquire), 1);
+        assert_eq!(shutdown_calls.load(), 1);
         assert!(matches!(
             bus.shutdown(ShutdownMode::Immediate).await,
             Err(ShutdownError::SubscriptionClose(_))
         ));
         assert_eq!(
-            shutdown_calls.load(Ordering::Acquire),
+            shutdown_calls.load(),
             1,
             "reading or repeating shutdown must not call SPI again"
         );

@@ -7,11 +7,10 @@
 // =============================================================================
 //! Regression coverage for destination rejection diagnostics.
 
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::future::pending;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 
 use qubit_event_bus::AsyncEventBus;
 use qubit_event_bus::EventBus;
@@ -267,7 +266,7 @@ fn test_sync_publish_emits_ordered_rejections_and_contains_observer_panics() {
     let panic_calls = Arc::new(AtomicUsize::new(0));
     let panic_calls_observer = Arc::clone(&panic_calls);
     let _panic_observer = bus.observe_diagnostics(move |_| {
-        panic_calls_observer.fetch_add(1, Ordering::Relaxed);
+        panic_calls_observer.relaxed().fetch_add(1);
         panic!("observer panic is isolated");
     });
     let diagnostics = Arc::new(Mutex::new(Vec::new()));
@@ -280,7 +279,7 @@ fn test_sync_publish_emits_ordered_rejections_and_contains_observer_panics() {
     let event_id = receipt.dispatched_event_id().unwrap();
     assert_eq!(acknowledgement(), *receipt.acknowledgement());
     assert_eq!(expected_outcome(), receipt.admission_outcome());
-    assert_eq!(2, panic_calls.load(Ordering::Relaxed));
+    assert_eq!(2, panic_calls.load_relaxed());
     assert_eq!(expected_rejections(event_id), *diagnostics.lock().unwrap());
     assert_metrics(&bus);
 }
@@ -319,7 +318,7 @@ fn test_async_publish_emits_ordered_rejections_and_contains_observer_panics() {
     let panic_calls = Arc::new(AtomicUsize::new(0));
     let panic_calls_observer = Arc::clone(&panic_calls);
     let _panic_observer = bus.observe_diagnostics(move |_| {
-        panic_calls_observer.fetch_add(1, Ordering::Relaxed);
+        panic_calls_observer.relaxed().fetch_add(1);
         panic!("observer panic is isolated");
     });
     let diagnostics = Arc::new(Mutex::new(Vec::new()));
@@ -332,7 +331,7 @@ fn test_async_publish_emits_ordered_rejections_and_contains_observer_panics() {
     let event_id = receipt.dispatched_event_id().unwrap();
     assert_eq!(acknowledgement(), *receipt.acknowledgement());
     assert_eq!(expected_outcome(), receipt.admission_outcome());
-    assert_eq!(2, panic_calls.load(Ordering::Relaxed));
+    assert_eq!(2, panic_calls.load_relaxed());
     assert_eq!(expected_rejections(event_id), *diagnostics.lock().unwrap());
     assert_async_metrics(&bus);
 }

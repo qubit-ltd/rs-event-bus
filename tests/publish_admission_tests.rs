@@ -7,13 +7,12 @@
 // =============================================================================
 //! Public facade contract tests for provider admission acknowledgements.
 
+use qubit_atomic::atomic::primitive::AtomicBool;
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::collections::VecDeque;
 use std::io::Error as IoError;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 
 mod support;
 
@@ -93,12 +92,12 @@ impl EventBusSpi for AdmissionProvider {
     }
 
     fn publish(&self, message: OutboundMessage) -> Result<PublishAcknowledgement, SpiError> {
-        self.publish_calls.fetch_add(1, Ordering::AcqRel);
+        self.publish_calls.fetch_add(1);
         self.event_ids
             .lock()
             .expect("event ID lock")
             .push(message.id().as_str().to_owned());
-        if self.retry_first_not_accepted.swap(false, Ordering::AcqRel) {
+        if self.retry_first_not_accepted.swap(false) {
             return Err(retryable_not_accepted());
         }
         Ok(self
@@ -125,12 +124,12 @@ impl AsyncEventBusSpi for AdmissionProvider {
 
     fn publish<'a>(&'a self, message: OutboundMessage) -> SpiFuture<'a, Result<PublishAcknowledgement, SpiError>> {
         Box::pin(async move {
-            self.publish_calls.fetch_add(1, Ordering::AcqRel);
+            self.publish_calls.fetch_add(1);
             self.event_ids
                 .lock()
                 .expect("event ID lock")
                 .push(message.id().as_str().to_owned());
-            if self.retry_first_not_accepted.swap(false, Ordering::AcqRel) {
+            if self.retry_first_not_accepted.swap(false) {
                 return Err(retryable_not_accepted());
             }
             Ok(self
@@ -261,7 +260,7 @@ fn test_fire_and_forget_legacy_accepted_ack_is_normalized_and_checked_receipt_is
         receipt.acknowledgement(),
         PublishAcknowledgement::SentUnconfirmed
     ));
-    assert_eq!(1, provider.publish_calls.load(Ordering::Acquire));
+    assert_eq!(1, provider.publish_calls.load());
     let metrics = bus.publish_metrics();
     assert_eq!(0, metrics.opaque_accepted);
     assert_eq!(1, bus.sent_unconfirmed_count());
@@ -293,7 +292,7 @@ fn test_fire_and_forget_legacy_accepted_ack_is_normalized_and_checked_receipt_is
         }
         other => panic!("expected admission error, got {other:?}"),
     }
-    assert_eq!(1, provider.publish_calls.load(Ordering::Acquire));
+    assert_eq!(1, provider.publish_calls.load());
     assert_eq!(1, bus.sent_unconfirmed_count());
 }
 
@@ -309,7 +308,7 @@ fn test_fire_and_forget_legacy_accepted_ack_is_normalized_for_async_publish() {
     )
     .unwrap();
     assert_eq!(AdmissionOutcome::SentUnconfirmed, receipt.admission_outcome());
-    assert_eq!(1, provider.publish_calls.load(Ordering::Acquire));
+    assert_eq!(1, provider.publish_calls.load());
     let metrics = bus.publish_metrics();
     assert_eq!(0, metrics.opaque_accepted);
     assert_eq!(1, bus.sent_unconfirmed_count());
@@ -335,7 +334,7 @@ fn test_fire_and_forget_legacy_accepted_ack_is_normalized_for_async_publish() {
             ..
         }
     ));
-    assert_eq!(1, provider.publish_calls.load(Ordering::Acquire));
+    assert_eq!(1, provider.publish_calls.load());
     assert_eq!(1, bus.sent_unconfirmed_count());
 }
 
@@ -530,7 +529,7 @@ fn test_sync_checked_publish_honors_request_retry_policy() {
             rejected: 0
         })
     );
-    assert_eq!(provider.publish_calls.load(Ordering::Acquire), 2);
+    assert_eq!(provider.publish_calls.load(), 2);
     assert_eq!(
         *provider.event_ids.lock().expect("event IDs lock"),
         [expected_id.clone(), expected_id]
@@ -559,7 +558,7 @@ fn test_async_checked_publish_honors_request_retry_policy() {
             rejected: 0
         })
     );
-    assert_eq!(provider.publish_calls.load(Ordering::Acquire), 2);
+    assert_eq!(provider.publish_calls.load(), 2);
     assert_eq!(
         *provider.event_ids.lock().expect("event IDs lock"),
         [expected_id.clone(), expected_id]
@@ -584,7 +583,7 @@ fn test_sync_checked_admission_failure_does_not_republish() {
     assert!(
         matches!(error, CheckedPublishError::Admission { receipt, .. } if receipt.admission_outcome() == AdmissionOutcome::NoDestinations)
     );
-    assert_eq!(provider.publish_calls.load(Ordering::Acquire), 1);
+    assert_eq!(provider.publish_calls.load(), 1);
 }
 
 #[test]
@@ -604,7 +603,7 @@ fn test_async_checked_admission_failure_does_not_republish() {
     assert!(
         matches!(error, CheckedPublishError::Admission { receipt, .. } if receipt.admission_outcome() == AdmissionOutcome::NoDestinations)
     );
-    assert_eq!(provider.publish_calls.load(Ordering::Acquire), 1);
+    assert_eq!(provider.publish_calls.load(), 1);
 }
 
 /// Counts codec work so an unsupported checked publish cannot encode a payload.
@@ -623,7 +622,7 @@ impl EventCodec<String> for CountingCodec {
     }
 
     fn encode(&self, value: &String) -> Result<Arc<[u8]>, CodecError> {
-        self.calls.fetch_add(1, Ordering::AcqRel);
+        self.calls.fetch_add(1);
         Ok(Arc::from(value.as_bytes()))
     }
 
@@ -652,7 +651,7 @@ fn test_checked_publish_opaque_preflight_has_no_side_effects() {
     let interceptor_calls = Arc::new(AtomicUsize::new(0));
     let global_calls = interceptor_calls.clone();
     let config = EventBusFacadeConfig::new().publisher_interceptor(move |_| {
-        global_calls.fetch_add(1, Ordering::AcqRel);
+        global_calls.fetch_add(1);
         Ok(true)
     });
     let bus = EventBus::with_config(provider_id.clone(), provider.clone(), config)
@@ -672,7 +671,7 @@ fn test_checked_publish_opaque_preflight_has_no_side_effects() {
         let typed_calls = interceptor_calls.clone();
         let options = PublishOptions::<String>::builder()
             .interceptor(move |envelope| {
-                typed_calls.fetch_add(1, Ordering::AcqRel);
+                typed_calls.fetch_add(1);
                 Ok(Some(envelope))
             })
             .build();
@@ -690,9 +689,9 @@ fn test_checked_publish_opaque_preflight_has_no_side_effects() {
                 provider_id: actual_provider_id
             } if actual_event_id == event_id && actual_provider_id == provider_id
         ));
-        assert_eq!(interceptor_calls.load(Ordering::Acquire), 0);
-        assert_eq!(codec_calls.load(Ordering::Acquire), 0);
-        assert_eq!(provider.publish_calls.load(Ordering::Acquire), 0);
+        assert_eq!(interceptor_calls.load(), 0);
+        assert_eq!(codec_calls.load(), 0);
+        assert_eq!(provider.publish_calls.load(), 0);
         assert_eq!(bus.publish_metrics(), Default::default());
     }
 
@@ -703,7 +702,7 @@ fn test_checked_publish_opaque_preflight_has_no_side_effects() {
         )
         .expect("provider acceptance satisfies the new condition");
     assert_eq!(receipt.admission_outcome(), AdmissionOutcome::OpaqueAccepted);
-    assert_eq!(provider.publish_calls.load(Ordering::Acquire), 1);
+    assert_eq!(provider.publish_calls.load(), 1);
 
     let visible_provider = Arc::new(AdmissionProvider {
         acknowledgements: Mutex::new(VecDeque::from([PublishAcknowledgement::DestinationAdmissions(vec![])])),
@@ -732,7 +731,7 @@ fn test_checked_publish_opaque_preflight_has_no_side_effects() {
             reason: AdmissionCheckError::NoAcceptedDestination
         } if receipt.admission_outcome() == AdmissionOutcome::NoDestinations
     ));
-    assert_eq!(visible_provider.publish_calls.load(Ordering::Acquire), 1);
+    assert_eq!(visible_provider.publish_calls.load(), 1);
 }
 
 #[test]

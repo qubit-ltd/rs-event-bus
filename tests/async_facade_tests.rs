@@ -9,13 +9,12 @@
 
 mod support;
 
+use qubit_atomic::atomic::primitive::AtomicBool;
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::future::Future;
 use std::num::NonZeroU32;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::task::Context;
 use std::task::Poll;
 use std::task::Wake;
@@ -148,7 +147,7 @@ impl Timer for FailingRegistrationTimer {
     }
 
     fn at(&self, _deadline: MonotonicInstant) -> Result<TimerFuture, TimeError> {
-        self.registrations.fetch_add(1, Ordering::SeqCst);
+        self.registrations.seq_cst().fetch_add(1);
         Err(TimeError::TimerUnavailable {
             source: TimerUnavailableError::BackendUnavailable {
                 backend: "test",
@@ -186,9 +185,9 @@ impl AsyncEventBusSpi for GatedPublishSpi {
 
     fn publish<'a>(&'a self, message: OutboundMessage) -> SpiFuture<'a, Result<PublishAcknowledgement, SpiError>> {
         Box::pin(async move {
-            self.accepted.fetch_add(1, Ordering::AcqRel);
+            self.accepted.fetch_add(1);
             std::future::poll_fn(|_| {
-                if self.released.load(Ordering::Acquire) {
+                if self.released.load() {
                     Poll::Ready(())
                 } else {
                     Poll::Pending
@@ -232,19 +231,16 @@ struct ShutdownOnDropProbe {
 
 impl Drop for ShutdownOnDropProbe {
     fn drop(&mut self) {
-        self.drops.fetch_add(1, Ordering::AcqRel);
+        self.drops.fetch_add(1);
         *self.metrics_on_drop.lock().unwrap() = Some(self.bus.publish_metrics());
         let mut shutdown = Box::pin(self.bus.shutdown(ShutdownMode::Immediate));
         let mut context = Context::from_waker(Waker::noop());
-        self.nested_shutdown_was_rejected.store(
-            matches!(
-                shutdown.as_mut().poll(&mut context),
-                Poll::Ready(Err(ShutdownError::Lifecycle(LifecycleError::WouldDeadlock {
-                    operation: "shutdown"
-                })))
-            ),
-            Ordering::Release,
-        );
+        self.nested_shutdown_was_rejected.store(matches!(
+            shutdown.as_mut().poll(&mut context),
+            Poll::Ready(Err(ShutdownError::Lifecycle(LifecycleError::WouldDeadlock {
+                operation: "shutdown"
+            })))
+        ));
         assert!(!self.panic_on_drop, "observer drop panic");
     }
 }
@@ -276,15 +272,15 @@ fn assert_observer_snapshot_drops_in_publish_context(cancel: bool) {
     let mut publishing = Box::pin(bus.publish(PublishRequest::new(topic(), 9).unwrap()));
     let mut context = Context::from_waker(Waker::noop());
     assert!(publishing.as_mut().poll(&mut context).is_pending());
-    assert_eq!(1, accepted.load(Ordering::Acquire));
+    assert_eq!(1, accepted.load());
     drop(observer);
-    assert_eq!(0, drops.load(Ordering::Acquire));
+    assert_eq!(0, drops.load());
 
     if cancel {
         drop(publishing);
         assert_eq!(1, bus.publish_metrics().cancelled);
     } else {
-        released.store(true, Ordering::Release);
+        released.store(true);
         let receipt = match publishing.as_mut().poll(&mut context) {
             Poll::Ready(Ok(receipt)) => receipt,
             other => panic!("released publish should complete, got {other:?}"),
@@ -295,14 +291,14 @@ fn assert_observer_snapshot_drops_in_publish_context(cancel: bool) {
         assert_eq!(0, metrics_on_drop.lock().unwrap().unwrap().cancelled);
     }
 
-    assert_eq!(1, drops.load(Ordering::Acquire));
+    assert_eq!(1, drops.load());
     let metrics_at_drop = metrics_on_drop.lock().unwrap().unwrap();
     if cancel {
         assert_eq!(0, metrics_at_drop.cancelled);
         assert_eq!(0, metrics_at_drop.opaque_accepted);
         assert_eq!(0, metrics_at_drop.errors);
     }
-    assert!(nested_shutdown_was_rejected.load(Ordering::Acquire));
+    assert!(nested_shutdown_was_rejected.load());
     let _report = block_on(bus.shutdown(ShutdownMode::Immediate)).expect("external shutdown succeeds");
 }
 
@@ -333,7 +329,7 @@ fn test_async_publish_observer_drop_observes_provider_error_before_release() {
     let mut context = Context::from_waker(Waker::noop());
     assert!(publishing.as_mut().poll(&mut context).is_pending());
     drop(observer);
-    released.store(true, Ordering::Release);
+    released.store(true);
     assert!(matches!(publishing.as_mut().poll(&mut context), Poll::Ready(Err(_))));
     let metrics = metrics_on_drop.lock().unwrap().unwrap();
     assert_eq!(1, metrics.errors);
@@ -368,7 +364,7 @@ fn test_async_publish_observer_drop_panics_after_receipt_is_recorded() {
     let mut context = Context::from_waker(Waker::noop());
     assert!(publishing.as_mut().poll(&mut context).is_pending());
     drop(observer);
-    released.store(true, Ordering::Release);
+    released.store(true);
     let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let _ = publishing.as_mut().poll(&mut context);
     }));
@@ -399,7 +395,7 @@ impl AsyncEventBusSpi for PendingPublishSpi {
         let observed_event_id = self.observed_event_id.clone();
         Box::pin(async move {
             *observed_event_id.lock().unwrap() = Some(message.id().clone());
-            self.accepted.fetch_add(1, Ordering::AcqRel);
+            self.accepted.fetch_add(1);
             std::future::pending().await
         })
     }
@@ -427,7 +423,7 @@ fn test_cancelling_polled_publish_future_does_not_retract_provider_acceptance() 
     });
     let bus = AsyncEventBus::from_spi(ProviderId::new("pending-publish").unwrap(), spi).unwrap();
     let unpolled = bus.publish(PublishRequest::new(topic(), 7).unwrap());
-    assert_eq!(0, accepted.load(Ordering::Acquire));
+    assert_eq!(0, accepted.load());
     assert_eq!(None, *observed_event_id.lock().unwrap());
     drop(unpolled);
     assert_eq!(0, bus.publish_metrics().attempts);
@@ -438,14 +434,14 @@ fn test_cancelling_polled_publish_future_does_not_retract_provider_acceptance() 
     let mut publishing = Box::pin(bus.publish(request));
     let mut context = Context::from_waker(Waker::noop());
     assert!(publishing.as_mut().poll(&mut context).is_pending());
-    assert_eq!(1, accepted.load(Ordering::Acquire));
+    assert_eq!(1, accepted.load());
     assert_eq!(Some(event_id.clone()), *observed_event_id.lock().unwrap());
     drop(publishing);
 
     let metrics = bus.publish_metrics();
     assert_eq!(1, metrics.cancelled);
     assert_eq!(0, metrics.errors);
-    assert_eq!(1, accepted.load(Ordering::Acquire));
+    assert_eq!(1, accepted.load());
     assert_eq!(Some(event_id), *observed_event_id.lock().unwrap());
     let _ = block_on(bus.shutdown(ShutdownMode::Immediate)).unwrap();
 }
@@ -466,7 +462,7 @@ impl ReentrantSubscribeSpi {
                 operation: "shutdown"
             })))
         ));
-        self.rejected_shutdowns.fetch_add(1, Ordering::AcqRel);
+        self.rejected_shutdowns.fetch_add(1);
     }
 }
 
@@ -515,7 +511,7 @@ fn test_async_subscribe_reentrant_shutdown_returns_would_deadlock() {
         *spi.bus.lock().unwrap() = Some(bus.clone());
         let subscription = block_on(bus.subscribe(SubscribeRequest::new("reentrant", topic()).unwrap()))
             .expect("outer subscription should succeed");
-        assert_eq!(1, spi.rejected_shutdowns.load(Ordering::Acquire));
+        assert_eq!(1, spi.rejected_shutdowns.load());
         drop(subscription);
         let _ = block_on(bus.shutdown(ShutdownMode::Immediate)).expect("shutdown from normal call site succeeds");
     }
@@ -550,7 +546,7 @@ impl CleanupReentryProbe {
                 Poll::Ready(Err(ReceiveError::WouldDeadlock))
             ));
         }
-        self.calls.fetch_add(1, Ordering::AcqRel);
+        self.calls.fetch_add(1);
     }
 }
 
@@ -591,7 +587,7 @@ impl AsyncEventBusSpi for ReentrantCleanupSpi {
         })
     }
     fn shutdown<'a>(&'a self, mode: ShutdownMode) -> SpiFuture<'a, Result<ShutdownOutcome, SpiError>> {
-        self.shutdown_calls.fetch_add(1, Ordering::AcqRel);
+        self.shutdown_calls.fetch_add(1);
         if self.check_shutdown && !self.probe.check_during_poll {
             self.probe.check();
         }
@@ -639,7 +635,7 @@ impl AsyncEventSubscriptionSpi for ReentrantCleanupReceiver {
         self.inner.settle(token, disposition)
     }
     fn close<'a>(&'a mut self) -> SpiFuture<'a, Result<(), SpiError>> {
-        self.close_calls.fetch_add(1, Ordering::AcqRel);
+        self.close_calls.fetch_add(1);
         if self.check_close && !self.check_during_poll {
             self.probe.check();
         }
@@ -688,9 +684,9 @@ fn test_async_spi_cleanup_reentrant_shutdown_returns_would_deadlock() {
                 block_on(Arc::get_mut(&mut subscription).unwrap().close()).unwrap();
                 let _ = block_on(bus.shutdown(ShutdownMode::Immediate)).unwrap();
             }
-            assert_eq!(2, probe.calls.load(Ordering::Acquire));
-            assert_eq!(1, close_calls.load(Ordering::Acquire));
-            assert_eq!(1, shutdown_calls.load(Ordering::Acquire));
+            assert_eq!(2, probe.calls.load());
+            assert_eq!(1, close_calls.load());
+            assert_eq!(1, shutdown_calls.load());
         }
 
         let probe = Arc::new(CleanupReentryProbe {
@@ -713,8 +709,8 @@ fn test_async_spi_cleanup_reentrant_shutdown_returns_would_deadlock() {
         let bus = AsyncEventBus::from_spi(ProviderId::new("cleanup-provider-reentrant").unwrap(), spi).unwrap();
         *probe.bus.lock().unwrap() = Some(bus.clone());
         let _ = block_on(bus.shutdown(ShutdownMode::Immediate)).unwrap();
-        assert_eq!(1, probe.calls.load(Ordering::Acquire));
-        assert_eq!(1, shutdown_calls.load(Ordering::Acquire));
+        assert_eq!(1, probe.calls.load());
+        assert_eq!(1, shutdown_calls.load());
     }
 
     let other_bus = AsyncEventBus::from_spi(
@@ -740,7 +736,7 @@ fn test_async_spi_cleanup_reentrant_shutdown_returns_would_deadlock() {
     let bus = AsyncEventBus::from_spi(ProviderId::new("cleanup-reentrant-other").unwrap(), spi).unwrap();
     *probe.bus.lock().unwrap() = Some(bus.clone());
     let _ = block_on(bus.shutdown(ShutdownMode::Immediate)).unwrap();
-    assert_eq!(1, probe.calls.load(Ordering::Acquire));
+    assert_eq!(1, probe.calls.load());
 }
 
 struct RecordingShutdownSpi {
@@ -857,7 +853,7 @@ fn test_async_publish_reentrant_shutdown() {
                     })))
                 ));
             }
-            callback_ran_in_interceptor.store(true, Ordering::Release);
+            callback_ran_in_interceptor.store(true);
             Ok(Some(envelope))
         })
         .build();
@@ -866,7 +862,7 @@ fn test_async_publish_reentrant_shutdown() {
         .with_options(options);
 
     let _receipt = block_on(bus.publish(request)).expect("publish should continue after rejected reentrant shutdown");
-    assert!(callback_ran.load(Ordering::Acquire));
+    assert!(callback_ran.load());
     let _report = block_on(bus.shutdown(ShutdownMode::Immediate)).expect("external shutdown should succeed");
 }
 
@@ -903,12 +899,12 @@ fn test_async_publish_context_failure_callback_and_wait() {
                         operation: "wait_for_received_deliveries"
                     }))
                 ));
-                callback_ran_in_handler.store(true, Ordering::Release);
+                callback_ran_in_handler.store(true);
             })
             .build(),
     );
     let error = block_on(bus.publish(request)).expect_err("fake provider failure should be retained");
-    assert!(callback_ran.load(Ordering::Acquire));
+    assert!(callback_ran.load());
     assert!(matches!(error.cause(), qubit_event_bus::PublishError::Spi(_)));
     let _report = block_on(bus.shutdown(ShutdownMode::Immediate)).expect("external shutdown succeeds");
 }
@@ -1002,7 +998,7 @@ fn test_async_publish_context_admission_observer_rejects_same_bus_shutdown() {
                     operation: "shutdown"
                 })))
             ));
-            observed_in_callback.store(true, Ordering::Release);
+            observed_in_callback.store(true);
         }
     });
     let _receipt = block_on(
@@ -1015,7 +1011,7 @@ fn test_async_publish_context_admission_observer_rejects_same_bus_shutdown() {
         ),
     )
     .expect("observer does not change publication result");
-    assert!(observed.load(Ordering::Acquire));
+    assert!(observed.load());
     let _report = block_on(bus.shutdown(ShutdownMode::Immediate)).expect("external shutdown succeeds");
     drop(receiver);
 }
@@ -1039,7 +1035,7 @@ fn test_async_publish_context_pending_poll_restores_scope_and_releases_publish()
     assert!(matches!(shutdown.as_mut().poll(&mut context), Poll::Pending));
     drop(shutdown);
     drop(publishing);
-    assert_eq!(1, accepted.load(Ordering::Acquire));
+    assert_eq!(1, accepted.load());
     let _report = block_on(bus.shutdown(ShutdownMode::Immediate)).expect("publish cancellation releases count");
 }
 
@@ -1105,7 +1101,7 @@ impl AsyncEventBusSpi for OrderingTestSpi {
         &'a self,
         request: SpiSubscriptionRequest,
     ) -> SpiFuture<'a, Result<Box<dyn AsyncEventSubscriptionSpi>, SpiError>> {
-        self.subscribe_calls.fetch_add(1, Ordering::AcqRel);
+        self.subscribe_calls.fetch_add(1);
         self.inner.subscribe(request)
     }
 
@@ -1168,7 +1164,7 @@ impl EventCodec<String> for CheckedPublishCodec {
     }
 
     fn encode(&self, value: &String) -> Result<Arc<[u8]>, CodecError> {
-        self.calls.fetch_add(1, Ordering::AcqRel);
+        self.calls.fetch_add(1);
         Ok(Arc::from(value.as_bytes()))
     }
 
@@ -1198,7 +1194,7 @@ fn test_async_checked_publish_opaque_preflight_has_no_side_effects() {
     let interceptor_calls = Arc::new(AtomicUsize::new(0));
     let global_calls = interceptor_calls.clone();
     let config = EventBusFacadeConfig::new().publisher_interceptor(move |_metadata: &mut PublishMetadata| {
-        global_calls.fetch_add(1, Ordering::AcqRel);
+        global_calls.fetch_add(1);
         Ok(true)
     });
     let bus = AsyncEventBus::with_config(provider_id.clone(), spi.clone(), config).expect("valid opaque provider");
@@ -1217,7 +1213,7 @@ fn test_async_checked_publish_opaque_preflight_has_no_side_effects() {
         let typed_calls = interceptor_calls.clone();
         let options = PublishOptions::<String>::builder()
             .interceptor(move |envelope| {
-                typed_calls.fetch_add(1, Ordering::AcqRel);
+                typed_calls.fetch_add(1);
                 Ok(Some(envelope))
             })
             .build();
@@ -1234,8 +1230,8 @@ fn test_async_checked_publish_opaque_preflight_has_no_side_effects() {
                 provider_id: actual_provider_id
             } if actual_event_id == event_id && actual_provider_id == provider_id
         ));
-        assert_eq!(interceptor_calls.load(Ordering::Acquire), 0);
-        assert_eq!(codec_calls.load(Ordering::Acquire), 0);
+        assert_eq!(interceptor_calls.load(), 0);
+        assert_eq!(codec_calls.load(), 0);
         assert!(!spi.operation_log().contains(&"publish"));
         assert_eq!(bus.publish_metrics(), Default::default());
     }
@@ -1305,7 +1301,7 @@ fn test_async_per_key_capability_is_checked_before_spi_subscribe() {
         );
         if accepted {
             let mut subscription = result.expect("provider supports per-key delivery");
-            assert_eq!(spi.subscribe_calls.load(Ordering::Acquire), 1);
+            assert_eq!(spi.subscribe_calls.load(), 1);
             block_on(subscription.close()).expect("subscription closes");
         } else {
             assert!(matches!(
@@ -1314,7 +1310,7 @@ fn test_async_per_key_capability_is_checked_before_spi_subscribe() {
                     capability: "ordering.per_key"
                 }))
             ));
-            assert_eq!(spi.subscribe_calls.load(Ordering::Acquire), 0);
+            assert_eq!(spi.subscribe_calls.load(), 0);
         }
     }
 
@@ -1324,7 +1320,7 @@ fn test_async_per_key_capability_is_checked_before_spi_subscribe() {
     let mut subscription =
         block_on(bus.subscribe(SubscribeRequest::new("unordered", topic()).expect("valid subscriber")))
             .expect("default unordered subscription works without ordering capability");
-    assert_eq!(spi.subscribe_calls.load(Ordering::Acquire), 1);
+    assert_eq!(spi.subscribe_calls.load(), 1);
     block_on(subscription.close()).expect("subscription closes");
 }
 
@@ -1400,7 +1396,7 @@ fn test_async_subscription_capabilities_are_checked_before_spi_subscribe() {
             }
             Err(error) => panic!("expected capability error, got {error}"),
         }
-        assert_eq!(spi.subscribe_calls.load(Ordering::Acquire), 0);
+        assert_eq!(spi.subscribe_calls.load(), 0);
     }
 
     let capabilities = EventBusCapabilities::new(
@@ -1432,7 +1428,7 @@ fn test_async_subscription_capabilities_are_checked_before_spi_subscribe() {
         ),
     )
     .expect("provider capabilities allow requested options");
-    assert_eq!(spi.subscribe_calls.load(Ordering::Acquire), 1);
+    assert_eq!(spi.subscribe_calls.load(), 1);
     block_on(subscription.close()).expect("subscription closes");
 }
 
@@ -1458,7 +1454,7 @@ fn test_receiver_object_drop_panic_after_close_releases_subscription_slot() {
 
     impl Drop for HandlerCapture {
         fn drop(&mut self) {
-            self.0.fetch_add(1, Ordering::SeqCst);
+            self.0.seq_cst().fetch_add(1);
         }
     }
 
@@ -1477,7 +1473,7 @@ fn test_receiver_object_drop_panic_after_close_releases_subscription_slot() {
     let receiver_drops = Arc::new(AtomicUsize::new(0));
     let receiver_drop_count = receiver_drops.clone();
     spi.on_receiver_drop(move || {
-        if receiver_drop_count.fetch_add(1, Ordering::SeqCst) == 0 {
+        if receiver_drop_count.seq_cst().fetch_add(1) == 0 {
             panic!("receiver object drop probe");
         }
     });
@@ -1492,7 +1488,7 @@ fn test_receiver_object_drop_panic_after_close_releases_subscription_slot() {
     assert!(crate::support::manual_async::poll_once(runner.as_mut()).is_pending());
     drop(runner);
     assert_eq!(AsyncSubscriptionRunState::Paused, subscription.run_state());
-    assert_eq!(0, handler_drops.load(Ordering::SeqCst));
+    assert_eq!(0, handler_drops.load_seq_cst());
 
     let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| block_on(subscription.close())))
         .expect_err("receiver object destructor panic is propagated");
@@ -1501,11 +1497,11 @@ fn test_receiver_object_drop_panic_after_close_releases_subscription_slot() {
         panic.downcast_ref::<&str>().copied().unwrap()
     );
     assert_eq!(1, spi.close_call_count());
-    assert_eq!(1, receiver_drops.load(Ordering::SeqCst));
+    assert_eq!(1, receiver_drops.load_seq_cst());
 
     let mut replacement = block_on(bus.subscribe(SubscribeRequest::new("replacement", topic()).unwrap()))
         .expect("successful close releases the only subscription slot even after receiver drop panic");
-    assert_eq!(1, handler_drops.load(Ordering::SeqCst));
+    assert_eq!(1, handler_drops.load_seq_cst());
     block_on(subscription.close()).expect("repeated close is idempotent");
     assert_eq!(1, spi.close_call_count(), "original receiver close runs once");
     drop(subscription);
@@ -1521,7 +1517,7 @@ fn test_run_receiver_drop_panic_keeps_subscription_stopped() {
     let drops = Arc::new(AtomicUsize::new(0));
     let drop_probe = drops.clone();
     spi.on_receiver_drop(move || {
-        if drop_probe.fetch_add(1, Ordering::SeqCst) == 0 {
+        if drop_probe.seq_cst().fetch_add(1) == 0 {
             panic!("natural receiver drop probe");
         }
     });
@@ -1534,7 +1530,7 @@ fn test_run_receiver_drop_panic_keeps_subscription_stopped() {
     let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| block_on(runner)))
         .expect_err("natural receiver object destructor panic is propagated");
     assert_eq!(panic.downcast_ref::<&str>(), Some(&"natural receiver drop probe"));
-    assert_eq!(drops.load(Ordering::SeqCst), 1);
+    assert_eq!(drops.load_seq_cst(), 1);
     assert_eq!(spi.close_call_count(), 1);
     assert_eq!(subscription.run_state(), AsyncSubscriptionRunState::Stopped);
 
@@ -1783,15 +1779,15 @@ fn test_idle_async_subscription_does_not_consume_handler_capacity() {
     let active_started_from_runner = active_started.clone();
     let active_runner = std::thread::spawn(move || {
         block_on(active.run(move |_| {
-            active_started_from_runner.store(true, Ordering::Release);
+            active_started_from_runner.store(true);
             async { Ok::<(), DeliveryError>(()) }
         }))
     });
     let deadline = Instant::now() + Duration::from_secs(5);
-    while !active_started.load(Ordering::Acquire) && Instant::now() < deadline {
+    while !active_started.load() && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(1));
     }
-    let was_dispatched = active_started.load(Ordering::Acquire);
+    let was_dispatched = active_started.load();
     let _ = block_on(bus.shutdown(ShutdownMode::Immediate)).unwrap();
     active_runner.join().unwrap().unwrap();
     idle_runner.join().unwrap().unwrap();
@@ -1835,9 +1831,9 @@ fn test_async_received_wait_includes_deliveries_queued_for_admission() {
         let keep_pending = keep_a_pending.clone();
         let started = mark_a_started.clone();
         async move {
-            started.fetch_add(1, Ordering::AcqRel);
+            started.fetch_add(1);
             std::future::poll_fn(move |_| {
-                if keep_pending.load(Ordering::Acquire) {
+                if keep_pending.load() {
                     Poll::Ready(Ok(()))
                 } else {
                     Poll::Pending
@@ -1848,11 +1844,11 @@ fn test_async_received_wait_includes_deliveries_queued_for_admission() {
     }));
     for _ in 0..8 {
         assert!(crate::support::manual_async::poll_once(run_a.as_mut()).is_pending());
-        if started_a.load(Ordering::Acquire) == 1 {
+        if started_a.load() == 1 {
             break;
         }
     }
-    assert_eq!(started_a.load(Ordering::Acquire), 1);
+    assert_eq!(started_a.load(), 1);
     let sub_b = block_on(bus.subscribe(SubscribeRequest::new("received-b", topic.clone()).unwrap())).unwrap();
     let _ = block_on(bus.publish(PublishRequest::new(topic.clone(), 2).unwrap())).unwrap();
     let mut run_b = Box::pin(sub_b.run(|_| async { Ok(()) }));
@@ -1865,7 +1861,7 @@ fn test_async_received_wait_includes_deliveries_queued_for_admission() {
         "received delivery must remain tracked while it waits for admission",
     );
     drop(run_b);
-    block_a.store(true, Ordering::Release);
+    block_a.store(true);
     let _ = crate::support::manual_async::poll_once(run_a.as_mut());
     drop(run_a);
     let _ = block_on(bus.shutdown(ShutdownMode::Immediate)).unwrap();
@@ -1910,14 +1906,7 @@ fn test_async_subscription_runs_different_ordering_keys_concurrently() {
         let payload = *delivery.payload();
         async move {
             started.lock().unwrap().push(payload);
-            std::future::poll_fn(|_| {
-                if gate.load(Ordering::Acquire) {
-                    Poll::Ready(())
-                } else {
-                    Poll::Pending
-                }
-            })
-            .await;
+            std::future::poll_fn(|_| if gate.load() { Poll::Ready(()) } else { Poll::Pending }).await;
             Ok::<(), DeliveryError>(())
         }
     }));
@@ -1932,10 +1921,10 @@ fn test_async_subscription_runs_different_ordering_keys_concurrently() {
             break;
         }
     }
-    let gate_was_closed = !gate.load(Ordering::Acquire);
+    let gate_was_closed = !gate.load();
     let mut observed_payloads = observed.clone();
     observed_payloads.sort_unstable();
-    gate.store(true, Ordering::Release);
+    gate.store(true);
     for _ in 0..1024 {
         let _ = crate::support::manual_async::poll_once(run.as_mut());
         observed = started.lock().unwrap().clone();
@@ -1995,14 +1984,7 @@ fn test_async_subscription_preserves_order_for_the_same_ordering_key() {
         let payload = *delivery.payload();
         async move {
             started.lock().unwrap().push(payload);
-            std::future::poll_fn(|_| {
-                if gate.load(Ordering::Acquire) {
-                    Poll::Ready(())
-                } else {
-                    Poll::Pending
-                }
-            })
-            .await;
+            std::future::poll_fn(|_| if gate.load() { Poll::Ready(()) } else { Poll::Pending }).await;
             Ok::<(), DeliveryError>(())
         }
     }));
@@ -2017,7 +1999,7 @@ fn test_async_subscription_preserves_order_for_the_same_ordering_key() {
     }
     let started_before_release = started.lock().unwrap().clone();
     let lane_waiting = snapshot.lane_waiting;
-    gate.store(true, Ordering::Release);
+    gate.store(true);
     let mut started_after_release = started_before_release.clone();
     for _ in 0..1024 {
         let _ = crate::support::manual_async::poll_once(run.as_mut());
@@ -2157,13 +2139,13 @@ fn test_immediate_shutdown_does_not_start_lane_waiter_when_predecessor_finishes(
     let release_for_handler = release_first.clone();
     let waiters_for_handler = waiters.clone();
     let mut run = Box::pin(subscription.run(move |_| {
-        let call = calls_for_handler.fetch_add(1, Ordering::AcqRel);
+        let call = calls_for_handler.fetch_add(1);
         let release = release_for_handler.clone();
         let waiters = waiters_for_handler.clone();
         async move {
             if call == 0 {
                 std::future::poll_fn(move |context| {
-                    if release.load(Ordering::Acquire) {
+                    if release.load() {
                         Poll::Ready(Ok(()))
                     } else {
                         waiters.lock().unwrap().push(context.waker().clone());
@@ -2178,13 +2160,12 @@ fn test_immediate_shutdown_does_not_start_lane_waiter_when_predecessor_finishes(
     }));
     for _ in 0..100 {
         let _ = crate::support::manual_async::poll_once(run.as_mut());
-        if calls.load(Ordering::Acquire) == 1 && spi.operation_log().iter().filter(|op| **op == "receive").count() >= 2
-        {
+        if calls.load() == 1 && spi.operation_log().iter().filter(|op| **op == "receive").count() >= 2 {
             break;
         }
         std::thread::sleep(std::time::Duration::from_millis(1));
     }
-    assert_eq!(calls.load(Ordering::Acquire), 1);
+    assert_eq!(calls.load(), 1);
     drop(run);
 
     let mut shutdown = Box::pin(bus.shutdown(ShutdownMode::Immediate));
@@ -2192,7 +2173,7 @@ fn test_immediate_shutdown_does_not_start_lane_waiter_when_predecessor_finishes(
         crate::support::manual_async::poll_once(shutdown.as_mut()),
         Poll::Pending
     ));
-    release_first.store(true, Ordering::Release);
+    release_first.store(true);
     for waker in std::mem::take(&mut *waiters.lock().unwrap()) {
         waker.wake();
     }
@@ -2207,11 +2188,7 @@ fn test_immediate_shutdown_does_not_start_lane_waiter_when_predecessor_finishes(
     let _ = outcome
         .expect("shutdown should finish after the started handler exits")
         .unwrap();
-    assert_eq!(
-        calls.load(Ordering::Acquire),
-        1,
-        "queued lane work must not start after Immediate"
-    );
+    assert_eq!(calls.load(), 1, "queued lane work must not start after Immediate");
     assert_eq!(spi.settlement_count(), 1, "only the started delivery should be settled");
 }
 
@@ -2388,15 +2365,12 @@ fn test_shutdown_waits_for_in_flight_subscribe_to_close_late_receiver_first() {
         let observed = receiver_drop_was_scoped.clone();
         spi.on_receiver_drop(move || {
             let mut nested = Box::pin(bus.shutdown(ShutdownMode::Immediate));
-            observed.store(
-                matches!(
-                    crate::support::manual_async::poll_once(nested.as_mut()),
-                    Poll::Ready(Err(ShutdownError::Lifecycle(LifecycleError::WouldDeadlock {
-                        operation: "shutdown"
-                    })))
-                ),
-                Ordering::SeqCst,
-            );
+            observed.store_seq_cst(matches!(
+                crate::support::manual_async::poll_once(nested.as_mut()),
+                Poll::Ready(Err(ShutdownError::Lifecycle(LifecycleError::WouldDeadlock {
+                    operation: "shutdown"
+                })))
+            ));
         });
     }
     let (subscribe_sender, subscribe_receiver) = std::sync::mpsc::channel();
@@ -2440,7 +2414,7 @@ fn test_shutdown_waits_for_in_flight_subscribe_to_close_late_receiver_first() {
     shutdown_thread.join().unwrap();
 
     assert!(matches!(subscribe_result, Err(SubscribeError::Closed)));
-    assert!(receiver_drop_was_scoped.load(Ordering::SeqCst));
+    assert!(receiver_drop_was_scoped.load_seq_cst());
     assert_eq!(shutdown_result.unwrap().outcome, ShutdownOutcome::Complete);
     assert!(
         !shutdown_was_early,
@@ -2468,15 +2442,12 @@ fn test_cancelling_rejected_subscribe_scopes_late_receiver_drop() {
         let observed = receiver_drop_was_scoped.clone();
         spi.on_receiver_drop(move || {
             let mut nested = Box::pin(bus.shutdown(ShutdownMode::Immediate));
-            observed.store(
-                matches!(
-                    crate::support::manual_async::poll_once(nested.as_mut()),
-                    Poll::Ready(Err(ShutdownError::Lifecycle(LifecycleError::WouldDeadlock {
-                        operation: "shutdown"
-                    })))
-                ),
-                Ordering::SeqCst,
-            );
+            observed.store_seq_cst(matches!(
+                crate::support::manual_async::poll_once(nested.as_mut()),
+                Poll::Ready(Err(ShutdownError::Lifecycle(LifecycleError::WouldDeadlock {
+                    operation: "shutdown"
+                })))
+            ));
         });
     }
     let request = SubscribeRequest::new("cancel-rejected-subscribe", topic()).expect("valid subscriber ID");
@@ -2488,7 +2459,7 @@ fn test_cancelling_rejected_subscribe_scopes_late_receiver_drop() {
     spi.release_subscribe();
     assert!(crate::support::manual_async::poll_once(subscribe.as_mut()).is_pending());
     drop(subscribe);
-    assert!(receiver_drop_was_scoped.load(Ordering::SeqCst));
+    assert!(receiver_drop_was_scoped.load_seq_cst());
     assert!(matches!(
         crate::support::manual_async::poll_once(shutdown.as_mut()),
         Poll::Ready(Ok(_))
@@ -2507,15 +2478,12 @@ fn test_failed_late_receiver_close_is_recorded_and_drop_is_scoped() {
         let observed = receiver_drop_was_scoped.clone();
         spi.on_receiver_drop(move || {
             let mut nested = Box::pin(bus.shutdown(ShutdownMode::Immediate));
-            observed.store(
-                matches!(
-                    crate::support::manual_async::poll_once(nested.as_mut()),
-                    Poll::Ready(Err(ShutdownError::Lifecycle(LifecycleError::WouldDeadlock {
-                        operation: "shutdown"
-                    })))
-                ),
-                Ordering::SeqCst,
-            );
+            observed.store_seq_cst(matches!(
+                crate::support::manual_async::poll_once(nested.as_mut()),
+                Poll::Ready(Err(ShutdownError::Lifecycle(LifecycleError::WouldDeadlock {
+                    operation: "shutdown"
+                })))
+            ));
         });
     }
     let mut subscribe =
@@ -2530,7 +2498,7 @@ fn test_failed_late_receiver_close_is_recorded_and_drop_is_scoped() {
         crate::support::manual_async::poll_once(subscribe.as_mut()),
         Poll::Ready(Err(SubscribeError::Closed))
     ));
-    assert!(receiver_drop_was_scoped.load(Ordering::SeqCst));
+    assert!(receiver_drop_was_scoped.load_seq_cst());
     match crate::support::manual_async::poll_once(shutdown.as_mut()) {
         Poll::Ready(Err(ShutdownError::SubscriptionClose(errors))) => {
             assert_eq!(errors.total_count(), 1);
@@ -2629,7 +2597,7 @@ fn test_async_handler_cannot_await_either_shutdown_mode_on_its_own_bus() {
                         };
                         let graceful_rejected = would_deadlock(graceful.as_mut().poll(context));
                         let immediate_rejected = would_deadlock(immediate.as_mut().poll(context));
-                        observed.store(graceful_rejected && immediate_rejected, Ordering::Release);
+                        observed.store(graceful_rejected && immediate_rejected);
                         Poll::Ready(())
                     })
                     .await;
@@ -2638,7 +2606,7 @@ fn test_async_handler_cannot_await_either_shutdown_mode_on_its_own_bus() {
             }))
         });
         for _ in 0..100 {
-            if observed.load(Ordering::Acquire) {
+            if observed.load() {
                 break;
             }
             std::thread::sleep(std::time::Duration::from_millis(2));
@@ -2646,7 +2614,7 @@ fn test_async_handler_cannot_await_either_shutdown_mode_on_its_own_bus() {
         let _ = bus.shutdown(ShutdownMode::Immediate).await.unwrap();
         runner.join().unwrap().unwrap();
     });
-    assert!(observed.load(Ordering::Acquire));
+    assert!(observed.load());
 }
 
 #[test]
@@ -2674,9 +2642,9 @@ fn test_async_idle_wait_timeout_wakes_without_other_bus_activity() {
                 let release = release.clone();
                 let saved_waker = saved_waker.clone();
                 async move {
-                    started.store(true, Ordering::Release);
+                    started.store(true);
                     std::future::poll_fn(move |context| {
-                        if release.load(Ordering::Acquire) {
+                        if release.load() {
                             return Poll::Ready(Ok(()));
                         }
                         *saved_waker.lock().unwrap() = Some(context.waker().clone());
@@ -2687,12 +2655,12 @@ fn test_async_idle_wait_timeout_wakes_without_other_bus_activity() {
             }))
         });
         for _ in 0..100 {
-            if handler_started.load(Ordering::Acquire) {
+            if handler_started.load() {
                 break;
             }
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
-        assert!(handler_started.load(Ordering::Acquire));
+        assert!(handler_started.load());
 
         let (wake_sender, wake_receiver) = std::sync::mpsc::channel();
         let waker = Waker::from(Arc::new(WakeOnSignal(wake_sender)));
@@ -2706,7 +2674,7 @@ fn test_async_idle_wait_timeout_wakes_without_other_bus_activity() {
         let timeout_result = timer_woke.then(|| waiting.as_mut().poll(&mut context));
         drop(waiting);
 
-        release_handler.store(true, Ordering::Release);
+        release_handler.store(true);
         if let Some(waker) = handler_waker.lock().unwrap().take() {
             waker.wake();
         }
@@ -2745,9 +2713,9 @@ fn test_injected_manual_timer_wakes_idle_timeout_and_cleans_up_waiter() {
                 let release = release_by_handler.clone();
                 let waker = waker_by_handler.clone();
                 async move {
-                    started.store(true, Ordering::Release);
+                    started.store(true);
                     std::future::poll_fn(move |cx| {
-                        if release.load(Ordering::Acquire) {
+                        if release.load() {
                             return std::task::Poll::Ready(Ok(()));
                         }
                         *waker.lock().unwrap() = Some(cx.waker().clone());
@@ -2758,12 +2726,12 @@ fn test_injected_manual_timer_wakes_idle_timeout_and_cleans_up_waiter() {
             }))
         });
         for _ in 0..100 {
-            if started.load(Ordering::Acquire) {
+            if started.load() {
                 break;
             }
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
-        assert!(started.load(Ordering::Acquire));
+        assert!(started.load());
 
         let (cancel_sender, _cancel_receiver) = std::sync::mpsc::channel();
         let cancel_waker = Waker::from(Arc::new(WakeOnSignal(cancel_sender)));
@@ -2796,7 +2764,7 @@ fn test_injected_manual_timer_wakes_idle_timeout_and_cleans_up_waiter() {
         assert!(clock.wait_for_waiters(0, std::time::Duration::from_secs(1)));
         assert_eq!(clock.pending_waiters(), 0);
 
-        release.store(true, Ordering::Release);
+        release.store(true);
         if let Some(waker) = handler_waker.lock().unwrap().take() {
             waker.wake();
         }
@@ -2822,7 +2790,7 @@ fn test_wait_for_received_deliveries_only_registers_timer_when_needed() {
                 WaitOutcome::Idle,
             );
         }
-        assert_eq!(timer.registrations.load(Ordering::SeqCst), 0);
+        assert_eq!(timer.registrations.load_seq_cst(), 0);
 
         let subscription = bus
             .subscribe(SubscribeRequest::new("failing-timer", delivered_topic.clone()).unwrap())
@@ -2837,9 +2805,9 @@ fn test_wait_for_received_deliveries_only_registers_timer_when_needed() {
             let started = started_by_handler.clone();
             let release = release_by_handler.clone();
             async move {
-                started.store(true, Ordering::Release);
+                started.store(true);
                 std::future::poll_fn(move |_| {
-                    if release.load(Ordering::Acquire) {
+                    if release.load() {
                         Poll::Ready(Ok(()))
                     } else {
                         Poll::Pending
@@ -2851,11 +2819,11 @@ fn test_wait_for_received_deliveries_only_registers_timer_when_needed() {
         let mut context = Context::from_waker(Waker::noop());
         for _ in 0..16 {
             assert!(runner.as_mut().poll(&mut context).is_pending());
-            if started.load(Ordering::Acquire) {
+            if started.load() {
                 break;
             }
         }
-        assert!(started.load(Ordering::Acquire), "handler must hold a received delivery");
+        assert!(started.load(), "handler must hold a received delivery");
 
         assert_eq!(
             bus.wait_for_received_deliveries(&delivered_topic, Some(Duration::ZERO))
@@ -2863,16 +2831,16 @@ fn test_wait_for_received_deliveries_only_registers_timer_when_needed() {
                 .unwrap(),
             WaitOutcome::TimedOut,
         );
-        assert_eq!(timer.registrations.load(Ordering::SeqCst), 0);
+        assert_eq!(timer.registrations.load_seq_cst(), 0);
 
         assert!(matches!(
             bus.wait_for_received_deliveries(&delivered_topic, Some(Duration::from_secs(1)))
                 .await,
             Err(LifecycleError::Timer(TimeError::TimerUnavailable { .. })),
         ));
-        assert_eq!(timer.registrations.load(Ordering::SeqCst), 1);
+        assert_eq!(timer.registrations.load_seq_cst(), 1);
 
-        release.store(true, Ordering::Release);
+        release.store(true);
         for _ in 0..16 {
             if runner.as_mut().poll(&mut context).is_ready() {
                 break;
@@ -2908,7 +2876,7 @@ fn test_graceful_shutdown_registration_failure_stops_admission() {
                 TimeError::TimerUnavailable { .. }
             )))
         ));
-        assert_eq!(1, timer.registrations.load(Ordering::SeqCst));
+        assert_eq!(1, timer.registrations.load_seq_cst());
         assert_eq!(None, bus.shutdown_report());
         assert!(matches!(runner.as_mut().poll(&mut context), Poll::Ready(Ok(()))));
         assert!(matches!(
@@ -2926,7 +2894,7 @@ fn test_graceful_shutdown_registration_failure_stops_admission() {
             .await
             .expect("immediate retry completes shutdown");
         assert_eq!(report, bus.shutdown_report().unwrap());
-        assert_eq!(1, timer.registrations.load(Ordering::SeqCst));
+        assert_eq!(1, timer.registrations.load_seq_cst());
         assert_eq!(
             report,
             bus.shutdown(ShutdownMode::Graceful {
@@ -2935,7 +2903,7 @@ fn test_graceful_shutdown_registration_failure_stops_admission() {
             .await
             .unwrap()
         );
-        assert_eq!(1, timer.registrations.load(Ordering::SeqCst));
+        assert_eq!(1, timer.registrations.load_seq_cst());
     });
 }
 
@@ -2953,7 +2921,7 @@ fn test_graceful_shutdown_preserves_deadline_calculation_overflow() {
             TimeError::InstantOverflow
         )))
     ));
-    assert_eq!(0, timer.registrations.load(Ordering::SeqCst));
+    assert_eq!(0, timer.registrations.load_seq_cst());
     let _ = block_on(bus.shutdown(ShutdownMode::Immediate)).expect("immediate retry completes shutdown");
 }
 
@@ -2969,7 +2937,7 @@ impl Wake for AdvanceClockOnWake {
     }
 
     fn wake_by_ref(self: &Arc<Self>) {
-        if self.enabled.swap(false, Ordering::AcqRel) {
+        if self.enabled.swap(false) {
             self.clock.advance(self.amount).expect("advance notification clock");
         }
     }
@@ -3001,7 +2969,7 @@ fn test_graceful_shutdown_counts_stop_notification_in_budget() {
         let mut context = Context::from_waker(&waker);
         assert!(runner.as_mut().poll(&mut context).is_pending());
 
-        wake.enabled.store(true, Ordering::Release);
+        wake.enabled.store(true);
         let mut shutdown = Box::pin(bus.shutdown(ShutdownMode::Graceful {
             timeout: Duration::from_secs(1),
         }));
@@ -3307,7 +3275,7 @@ fn test_async_failure_with_unsupported_reject_reports_unavailable_without_spi_ca
     impl std::error::Error for HandlerErrorDropPanic {}
     impl Drop for HandlerErrorDropPanic {
         fn drop(&mut self) {
-            self.0.fetch_add(1, Ordering::AcqRel);
+            self.0.fetch_add(1);
             panic!("async handler error source drop panic");
         }
     }
@@ -3370,7 +3338,7 @@ fn test_async_failure_with_unsupported_reject_reports_unavailable_without_spi_ca
         );
     });
     assert_eq!(spi.settlement_count(), 0);
-    assert_eq!(source_drops.load(Ordering::Acquire), 1);
+    assert_eq!(source_drops.load(), 1);
     assert!(diagnostics.lock().unwrap().iter().any(|item| matches!(item,
         Diagnostic::SettlementUnavailable { event_id, requested: DeliveryDisposition::Reject, .. }
             if event_id.as_str() == "unsettled-event"
@@ -3687,7 +3655,7 @@ fn test_async_observer_snapshot_self_unregister_keeps_two_rejections() {
     let capture_observer = bus.observe_diagnostics(move |diagnostic| {
         let _capture = &capture_probe_for_callback;
         if matches!(diagnostic, Diagnostic::AdmissionRejected { .. }) {
-            capture_calls_in_callback.fetch_add(1, Ordering::AcqRel);
+            capture_calls_in_callback.fetch_add(1);
         }
     });
     *capture_slot.lock().unwrap() = Some(capture_observer);
@@ -3744,7 +3712,7 @@ fn test_async_observer_snapshot_self_unregister_keeps_two_rejections() {
     let _ = block_on(bus.publish(snapshot_request().with_options(options))).expect("publish");
     let first = seen.lock().unwrap().clone();
     assert_eq!(first.len(), 2);
-    assert_eq!(capture_calls.load(Ordering::Acquire), 2);
+    assert_eq!(capture_calls.load(), 2);
     assert_eq!(first[0].0, first[1].0);
     assert_ne!(first[0].1, first[1].1);
     assert!(first.iter().any(|entry| entry.1 == Id::new(801)));
@@ -3861,7 +3829,7 @@ fn test_inbound_dead_letter_marker_prevents_recursive_async_dead_letter_publish(
         let observed_by_handler = observed.clone();
         let runner = std::thread::spawn(move || {
             block_on(subscription.run(move |delivery: Delivery<u32>| {
-                observed_by_handler.store(delivery.context().is_dead_letter(), Ordering::SeqCst);
+                observed_by_handler.store_seq_cst(delivery.context().is_dead_letter());
                 async {
                     Err(DeliveryError::Handler {
                         source: Box::new(std::io::Error::other("again")),
@@ -3870,14 +3838,14 @@ fn test_inbound_dead_letter_marker_prevents_recursive_async_dead_letter_publish(
             }))
         });
         for _ in 0..100 {
-            if observed.load(Ordering::Acquire) {
+            if observed.load() {
                 break;
             }
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
         let _ = bus.shutdown(ShutdownMode::Immediate).await.unwrap();
         runner.join().unwrap().unwrap();
-        assert!(observed.load(Ordering::SeqCst));
+        assert!(observed.load_seq_cst());
         assert_eq!(spi.operation_log().iter().filter(|call| **call == "publish").count(), 0);
         assert_eq!(spi.settlement_dispositions(), [DeliveryDisposition::Reject]);
     });
@@ -3899,7 +3867,7 @@ fn test_async_run_processes_deliveries_on_the_callers_executor_and_shutdown_canc
                 let delivered = delivered_by_handler.clone();
                 async move {
                     assert_eq!(*delivery.payload(), 42);
-                    delivered.fetch_add(1, Ordering::AcqRel);
+                    delivered.fetch_add(1);
                     Ok(())
                 }
             }))
@@ -3907,12 +3875,12 @@ fn test_async_run_processes_deliveries_on_the_callers_executor_and_shutdown_canc
 
         let _ = bus.publish(PublishRequest::new(topic(), 42).unwrap()).await.unwrap();
         for _ in 0..100 {
-            if delivered.load(Ordering::Acquire) == 1 {
+            if delivered.load() == 1 {
                 break;
             }
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
-        assert_eq!(delivered.load(Ordering::Acquire), 1);
+        assert_eq!(delivered.load(), 1);
         assert_eq!(
             bus.wait_for_received_deliveries(&topic(), None).await.unwrap(),
             WaitOutcome::Idle
@@ -4065,7 +4033,7 @@ fn test_async_handler_future_panic_is_reported_and_does_not_escape_the_runner() 
     let observed = failed.clone();
     let _observer = bus.observe_diagnostics(move |diagnostic| {
         if matches!(diagnostic, Diagnostic::DeliveryFailed { .. }) {
-            observed.store(true, Ordering::Release);
+            observed.store(true);
         }
     });
     let request = SubscribeRequest::new("async-panic", topic()).expect("valid subscriber ID");
@@ -4079,12 +4047,12 @@ fn test_async_handler_future_panic_is_reported_and_does_not_escape_the_runner() 
         });
         let _ = bus.publish(PublishRequest::new(topic(), 42).unwrap()).await.unwrap();
         for _ in 0..100 {
-            if failed.load(Ordering::Acquire) {
+            if failed.load() {
                 break;
             }
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
-        assert!(failed.load(Ordering::Acquire));
+        assert!(failed.load());
         let _ = bus.shutdown(ShutdownMode::Immediate).await.unwrap();
         runner.join().unwrap().unwrap();
     });
@@ -4110,7 +4078,7 @@ fn test_async_retry_reinvokes_the_handler_and_uses_the_configured_qubit_retry_po
             block_on(subscription.run(move |_| {
                 let attempts = attempts_in_handler.clone();
                 async move {
-                    if attempts.fetch_add(1, Ordering::AcqRel) == 0 {
+                    if attempts.fetch_add(1) == 0 {
                         Err(DeliveryError::Handler {
                             source: Box::new(std::io::Error::other("retry me")),
                         })
@@ -4122,12 +4090,12 @@ fn test_async_retry_reinvokes_the_handler_and_uses_the_configured_qubit_retry_po
         });
         let _ = bus.publish(PublishRequest::new(topic(), 42).unwrap()).await.unwrap();
         for _ in 0..100 {
-            if attempts.load(Ordering::Acquire) == 2 {
+            if attempts.load() == 2 {
                 break;
             }
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
-        assert_eq!(attempts.load(Ordering::Acquire), 2);
+        assert_eq!(attempts.load(), 2);
         let _ = bus.shutdown(ShutdownMode::Immediate).await.unwrap();
         runner.join().unwrap().unwrap();
     });
@@ -4162,7 +4130,7 @@ fn test_async_provider_attempt_is_stable_across_handler_retry() {
                             delivery.context().retry_attempt(),
                         ))
                         .expect("observer remains connected");
-                    if handler_calls.fetch_add(1, Ordering::AcqRel) == 0 {
+                    if handler_calls.fetch_add(1) == 0 {
                         Err(DeliveryError::Handler {
                             source: Box::new(std::io::Error::other("retry locally")),
                         })
@@ -4221,7 +4189,7 @@ fn test_async_provider_redelivery_attempt_reaches_handler() {
                             delivery.context().retry_attempt(),
                         ))
                         .expect("observer remains connected");
-                    if handler_calls.fetch_add(1, Ordering::AcqRel) == 0 {
+                    if handler_calls.fetch_add(1) == 0 {
                         Err(DeliveryError::Handler {
                             source: Box::new(std::io::Error::other("request provider redelivery")),
                         })
@@ -4368,7 +4336,7 @@ fn test_async_interceptor_and_error_handler_wrap_each_failed_retry_attempt() {
         ))));
         let runner = std::thread::spawn(move || {
             block_on(subscription.run(move |_| {
-                let attempt = attempts_by_handler.fetch_add(1, Ordering::AcqRel);
+                let attempt = attempts_by_handler.fetch_add(1);
                 handler_log
                     .lock()
                     .unwrap()
@@ -4390,7 +4358,7 @@ fn test_async_interceptor_and_error_handler_wrap_each_failed_retry_attempt() {
             }
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
-        assert_eq!(attempts.load(Ordering::Acquire), 2);
+        assert_eq!(attempts.load(), 2);
         assert_eq!(spi.settlement_dispositions(), [DeliveryDisposition::Accept]);
         let _ = bus.shutdown(ShutdownMode::Immediate).await.unwrap();
         runner.join().unwrap().unwrap();
@@ -4493,7 +4461,7 @@ fn test_async_handler_error_display_panic_preserves_settlement() {
     struct PanicOnDrop(Arc<AtomicUsize>);
     impl Drop for PanicOnDrop {
         fn drop(&mut self) {
-            self.0.fetch_add(1, Ordering::SeqCst);
+            self.0.seq_cst().fetch_add(1);
             panic!("injected handler panic payload drop panic");
         }
     }
@@ -4503,7 +4471,7 @@ fn test_async_handler_error_display_panic_preserves_settlement() {
     }
     impl std::fmt::Display for PanicOnDisplay {
         fn fmt(&self, _: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            self.displays.fetch_add(1, Ordering::SeqCst);
+            self.displays.seq_cst().fetch_add(1);
             std::panic::panic_any(PanicOnDrop(self.drops.clone()));
         }
     }
@@ -4572,8 +4540,8 @@ fn test_async_handler_error_display_panic_preserves_settlement() {
             let _ = bus.shutdown(ShutdownMode::Immediate).await.unwrap();
             run.join().unwrap().unwrap();
         });
-        assert_eq!(displays_after_run.load(Ordering::SeqCst), 1);
-        assert_eq!(drops_after_run.load(Ordering::SeqCst), 1);
+        assert_eq!(displays_after_run.load_seq_cst(), 1);
+        assert_eq!(drops_after_run.load_seq_cst(), 1);
         assert_eq!(
             *diagnostic.lock().unwrap(),
             Some(("event-test".to_owned(), "handler error formatting panicked".to_owned()))
@@ -4586,7 +4554,7 @@ fn test_async_dead_letter_record_survives_handler_error_display_panic() {
     struct PanicOnDrop(Arc<AtomicUsize>);
     impl Drop for PanicOnDrop {
         fn drop(&mut self) {
-            self.0.fetch_add(1, Ordering::SeqCst);
+            self.0.seq_cst().fetch_add(1);
             panic!("injected handler panic payload drop panic");
         }
     }
@@ -4596,7 +4564,7 @@ fn test_async_dead_letter_record_survives_handler_error_display_panic() {
     }
     impl std::fmt::Display for PanicOnDisplay {
         fn fmt(&self, _: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            self.displays.fetch_add(1, Ordering::SeqCst);
+            self.displays.seq_cst().fetch_add(1);
             std::panic::panic_any(PanicOnDrop(self.drops.clone()));
         }
     }
@@ -4692,8 +4660,8 @@ fn test_async_dead_letter_record_survives_handler_error_display_panic() {
     let _ = block_on(bus.shutdown(ShutdownMode::Immediate)).expect("shutdown");
     source_run.unwrap().join().unwrap().unwrap();
     dead_letter_run.unwrap().join().unwrap().unwrap();
-    assert_eq!(displays.load(Ordering::SeqCst), 2);
-    assert_eq!(drops.load(Ordering::SeqCst), 2);
+    assert_eq!(displays.load_seq_cst(), 2);
+    assert_eq!(drops.load_seq_cst(), 2);
 }
 
 #[test]
@@ -4701,7 +4669,7 @@ fn test_async_dead_letter_forward_display_panic_preserves_terminal_error() {
     struct PanicOnDrop(Arc<AtomicUsize>);
     impl Drop for PanicOnDrop {
         fn drop(&mut self) {
-            self.0.fetch_add(1, Ordering::SeqCst);
+            self.0.seq_cst().fetch_add(1);
             panic!("injected dead-letter panic payload drop panic");
         }
     }
@@ -4711,7 +4679,7 @@ fn test_async_dead_letter_forward_display_panic_preserves_terminal_error() {
     }
     impl std::fmt::Display for PanicOnDisplay {
         fn fmt(&self, _: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            self.displays.fetch_add(1, Ordering::SeqCst);
+            self.displays.seq_cst().fetch_add(1);
             std::panic::panic_any(PanicOnDrop(self.drops.clone()));
         }
     }
@@ -4736,7 +4704,7 @@ fn test_async_dead_letter_forward_display_panic_preserves_terminal_error() {
             &'a self,
             _: OutboundMessage,
         ) -> qubit_event_bus::spi::SpiFuture<'a, Result<PublishAcknowledgement, SpiError>> {
-            self.publishes.fetch_add(1, Ordering::SeqCst);
+            self.publishes.seq_cst().fetch_add(1);
             let source = PanicOnDisplay {
                 displays: self.displays.clone(),
                 drops: self.drops.clone(),
@@ -4839,13 +4807,13 @@ fn test_async_dead_letter_forward_display_panic_preserves_terminal_error() {
             other => panic!("unexpected receive error: {other:?}"),
         }
         assert_eq!(subscription.run_state(), AsyncSubscriptionRunState::Stopped);
-        assert_eq!(spi.publishes.load(Ordering::SeqCst), 1);
+        assert_eq!(spi.publishes.load_seq_cst(), 1);
         assert_eq!(inner.close_call_count(), 1);
         assert!(inner.settlement_dispositions().is_empty());
         let _ = bus.shutdown(ShutdownMode::Immediate).await.unwrap();
     });
-    assert_eq!(displays.load(Ordering::SeqCst), 1);
-    assert_eq!(drops.load(Ordering::SeqCst), 1);
+    assert_eq!(displays.load_seq_cst(), 1);
+    assert_eq!(drops.load_seq_cst(), 1);
     assert_eq!(
         *observed.lock().unwrap(),
         Some((
@@ -4871,7 +4839,7 @@ fn test_async_unconfirmed_dead_letter_send_is_not_republished_or_settled() {
     impl std::error::Error for DropPanicError {}
     impl Drop for DropPanicError {
         fn drop(&mut self) {
-            self.0.fetch_add(1, Ordering::SeqCst);
+            self.0.seq_cst().fetch_add(1);
             panic!("dead-letter handler source drop panic");
         }
     }
@@ -4919,7 +4887,7 @@ fn test_async_unconfirmed_dead_letter_send_is_not_republished_or_settled() {
         );
         let _ = bus.shutdown(ShutdownMode::Immediate).await.unwrap();
     });
-    assert_eq!(source_drops.load(Ordering::SeqCst), 1);
+    assert_eq!(source_drops.load_seq_cst(), 1);
 }
 
 #[test]
@@ -4984,10 +4952,10 @@ fn test_cancelling_the_run_future_preserves_an_already_received_delivery_for_res
             let allow_completion = allow_completion_by_handler.clone();
             let handler_calls = handler_calls_by_handler.clone();
             async move {
-                started.store(true, Ordering::Release);
-                handler_calls.fetch_add(1, Ordering::AcqRel);
+                started.store(true);
+                handler_calls.fetch_add(1);
                 std::future::poll_fn(|context| {
-                    if allow_completion.load(Ordering::Acquire) {
+                    if allow_completion.load() {
                         std::task::Poll::Ready(Ok(()))
                     } else {
                         context.waker().wake_by_ref();
@@ -4999,20 +4967,20 @@ fn test_cancelling_the_run_future_preserves_an_already_received_delivery_for_res
         }));
         for _ in 0..100 {
             let _ = crate::support::manual_async::poll_once(first_run.as_mut());
-            if first_started.load(Ordering::Acquire) {
+            if first_started.load() {
                 break;
             }
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
-        assert!(first_started.load(Ordering::Acquire));
+        assert!(first_started.load());
         drop(first_run);
 
-        allow_completion.store(true, Ordering::Release);
+        allow_completion.store(true);
         let replacement_calls = Arc::new(AtomicUsize::new(0));
         let replacement_calls_by_handler = replacement_calls.clone();
         let runner = std::thread::spawn(move || {
             block_on(subscription.run(move |_| {
-                replacement_calls_by_handler.fetch_add(1, Ordering::AcqRel);
+                replacement_calls_by_handler.fetch_add(1);
                 async { Ok(()) }
             }))
         });
@@ -5023,12 +4991,12 @@ fn test_cancelling_the_run_future_preserves_an_already_received_delivery_for_res
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
         assert_eq!(
-            handler_calls.load(Ordering::Acquire),
+            handler_calls.load(),
             1,
             "resume must continue the original handler future"
         );
         assert_eq!(
-            replacement_calls.load(Ordering::Acquire),
+            replacement_calls.load(),
             0,
             "a resumed task must not use the replacement handler"
         );
@@ -5078,18 +5046,18 @@ fn test_dropping_a_paused_subscription_drops_receiver_and_recovers_unsettled_del
             let observed = probe_observed.clone();
             async move {
                 let _probe = ShutdownOnDrop { bus, observed };
-                started.store(true, Ordering::Release);
+                started.store(true);
                 std::future::pending::<Result<(), DeliveryError>>().await
             }
         }));
         for _ in 0..100 {
             let _ = crate::support::manual_async::poll_once(run.as_mut());
-            if handler_started.load(Ordering::Acquire) {
+            if handler_started.load() {
                 break;
             }
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
-        assert!(handler_started.load(Ordering::Acquire));
+        assert!(handler_started.load());
         drop(run);
         assert_eq!(subscription.run_state(), AsyncSubscriptionRunState::Paused);
         assert!(observed.lock().unwrap().is_none());
@@ -5152,14 +5120,14 @@ fn test_paused_subscription_releases_receiver_and_handler_after_delivery_drop_pa
     struct DropProbe(Arc<AtomicUsize>);
     impl Drop for DropProbe {
         fn drop(&mut self) {
-            self.0.fetch_add(1, Ordering::SeqCst);
+            self.0.seq_cst().fetch_add(1);
             panic!("delivery drop probe");
         }
     }
     struct HandlerProbe(Arc<AtomicUsize>);
     impl Drop for HandlerProbe {
         fn drop(&mut self) {
-            self.0.fetch_add(1, Ordering::SeqCst);
+            self.0.seq_cst().fetch_add(1);
             panic!("handler drop probe");
         }
     }
@@ -5168,7 +5136,7 @@ fn test_paused_subscription_releases_receiver_and_handler_after_delivery_drop_pa
     let receiver_drops = Arc::new(AtomicUsize::new(0));
     let receiver_drop_count = receiver_drops.clone();
     spi.on_receiver_drop(move || {
-        receiver_drop_count.fetch_add(1, Ordering::SeqCst);
+        receiver_drop_count.seq_cst().fetch_add(1);
         panic!("receiver drop probe");
     });
     let bus = AsyncEventBus::from_spi(ProviderId::new("fake").unwrap(), spi.clone()).unwrap();
@@ -5205,9 +5173,9 @@ fn test_paused_subscription_releases_receiver_and_handler_after_delivery_drop_pa
     let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(subscription)))
         .expect_err("the first delivery drop panic is propagated");
     assert_eq!(panic.downcast_ref::<&str>(), Some(&"delivery drop probe"));
-    assert_eq!(payload_drops.load(Ordering::SeqCst), 1);
-    assert_eq!(receiver_drops.load(Ordering::SeqCst), 1);
-    assert_eq!(handler_drops.load(Ordering::SeqCst), 1);
+    assert_eq!(payload_drops.load_seq_cst(), 1);
+    assert_eq!(receiver_drops.load_seq_cst(), 1);
+    assert_eq!(handler_drops.load_seq_cst(), 1);
     assert_eq!(spi.settlement_count(), 0);
     let _ = block_on(bus.shutdown(ShutdownMode::Immediate));
 }
@@ -5230,7 +5198,7 @@ fn test_paused_subscription_releases_all_deliveries_after_multiple_drop_panics()
 
     impl Drop for DropProbe {
         fn drop(&mut self) {
-            self.drops.fetch_add(1, Ordering::SeqCst);
+            self.drops.seq_cst().fetch_add(1);
             if self.panic_on_drop {
                 panic!("first queued payload drop probe");
             }
@@ -5288,7 +5256,7 @@ fn test_paused_subscription_releases_all_deliveries_after_multiple_drop_panics()
     let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(subscription)))
         .expect_err("dropping the session should propagate its first payload panic");
     assert_eq!(panic.downcast_ref::<&str>(), Some(&"first queued payload drop probe"));
-    assert_eq!(drops.load(Ordering::SeqCst), 3, "all deliveries are released");
+    assert_eq!(drops.load_seq_cst(), 3, "all deliveries are released");
     assert_eq!(spi.settlement_count(), 0);
 
     let replacement =
@@ -5395,7 +5363,7 @@ fn test_immediate_close_counts_buffered_delivery_when_payload_drop_panics() {
     let observed_panics = drop_panics.clone();
     let _observer = bus.observe_diagnostics(move |diagnostic| {
         if matches!(diagnostic, Diagnostic::InternalFailure { origin, .. } if origin.as_ref() == "immediate_stop_buffer_drop") {
-            observed_panics.fetch_add(1, Ordering::SeqCst);
+            observed_panics.seq_cst().fetch_add(1);
         }
     });
     let payload_topic = Topic::<DropProbe>::new("immediate-close-drop.topic").unwrap();
@@ -5429,7 +5397,7 @@ fn test_immediate_close_counts_buffered_delivery_when_payload_drop_panics() {
         let finish = finish_by_handler.clone();
         async move {
             std::future::poll_fn(|context| {
-                if finish.load(Ordering::SeqCst) {
+                if finish.load_seq_cst() {
                     Poll::Ready(Ok(()))
                 } else {
                     context.waker().wake_by_ref();
@@ -5453,12 +5421,12 @@ fn test_immediate_close_counts_buffered_delivery_when_payload_drop_panics() {
     assert_eq!(subscription.run_state(), AsyncSubscriptionRunState::Paused);
     assert_eq!(subscription.delivery_metrics().metrics.abandoned_ephemeral, 0);
 
-    finish_handler.store(true, Ordering::SeqCst);
+    finish_handler.store_seq_cst(true);
     block_on(subscription.close()).expect("immediate close contains buffered payload drop panic");
     assert_eq!(subscription.delivery_metrics().metrics.queued, 0);
     assert_eq!(subscription.delivery_metrics().metrics.abandoned_ephemeral, 2);
     assert_eq!(
-        drop_panics.load(Ordering::SeqCst),
+        drop_panics.load_seq_cst(),
         1,
         "one diagnostic covers both buffered drop panics"
     );
@@ -5503,9 +5471,9 @@ fn test_dropping_subscription_during_shutdown_takeover_releases_the_active_sessi
         let finish = finish_by_handler.clone();
         let wakers = wakers_by_handler.clone();
         async move {
-            started.store(true, Ordering::Release);
+            started.store(true);
             std::future::poll_fn(move |context| {
-                if finish.load(Ordering::Acquire) {
+                if finish.load() {
                     Poll::Ready(Ok(()))
                 } else {
                     wakers.lock().unwrap().push(context.waker().clone());
@@ -5517,12 +5485,12 @@ fn test_dropping_subscription_during_shutdown_takeover_releases_the_active_sessi
     }));
     for _ in 0..100 {
         let _ = crate::support::manual_async::poll_once(run.as_mut());
-        if started.load(Ordering::Acquire) {
+        if started.load() {
             break;
         }
         std::thread::sleep(std::time::Duration::from_millis(1));
     }
-    assert!(started.load(Ordering::Acquire));
+    assert!(started.load());
     drop(run);
 
     let mut shutdown = Box::pin(bus.shutdown(ShutdownMode::Immediate));
@@ -5531,7 +5499,7 @@ fn test_dropping_subscription_during_shutdown_takeover_releases_the_active_sessi
         Poll::Pending
     ));
     drop(subscription);
-    finish.store(true, Ordering::Release);
+    finish.store(true);
     for waker in std::mem::take(&mut *handler_wakers.lock().unwrap()) {
         waker.wake();
     }
@@ -5640,7 +5608,7 @@ fn test_async_decode_display_panic_still_rejects_bad_message() {
     struct PanickingDrop(Arc<AtomicUsize>);
     impl Drop for PanickingDrop {
         fn drop(&mut self) {
-            self.0.fetch_add(1, Ordering::SeqCst);
+            self.0.seq_cst().fetch_add(1);
             panic!("injected decode panic payload drop panic");
         }
     }
@@ -5713,7 +5681,7 @@ fn test_async_decode_display_panic_still_rejects_bad_message() {
         let called = handled.clone();
         let runner = std::thread::spawn(move || {
             block_on(subscription.run(move |_| {
-                called.fetch_add(1, Ordering::SeqCst);
+                called.seq_cst().fetch_add(1);
                 async { Ok(()) }
             }))
         });
@@ -5724,7 +5692,7 @@ fn test_async_decode_display_panic_still_rejects_bad_message() {
         }
         spi.close_receiver(id);
         runner.join().expect("runner thread").expect("runner completes");
-        assert_eq!(handled.load(Ordering::SeqCst), 0);
+        assert_eq!(handled.load_seq_cst(), 0);
     });
     assert_eq!(spi.settlement_dispositions(), [DeliveryDisposition::Reject]);
     assert_eq!(
@@ -5734,7 +5702,7 @@ fn test_async_decode_display_panic_still_rejects_bad_message() {
             "decode error formatting panicked".to_owned()
         ))
     );
-    assert_eq!(drops.load(Ordering::SeqCst), 1);
+    assert_eq!(drops.load_seq_cst(), 1);
 }
 
 fn assert_buffered_decode_reject_is_abandoned_on_stop(explicit_close: bool) {
@@ -5807,9 +5775,9 @@ fn assert_buffered_decode_reject_is_abandoned_on_stop(explicit_close: bool) {
         let started = started_by_handler.clone();
         let finish = finish_by_handler.clone();
         async move {
-            started.store(true, Ordering::Release);
+            started.store(true);
             std::future::poll_fn(|context| {
-                if finish.load(Ordering::Acquire) {
+                if finish.load() {
                     Poll::Ready(Ok::<(), DeliveryError>(()))
                 } else {
                     context.waker().wake_by_ref();
@@ -5824,19 +5792,16 @@ fn assert_buffered_decode_reject_is_abandoned_on_stop(explicit_close: bool) {
     for _ in 0..1024 {
         let _ = crate::support::manual_async::poll_once(runner.as_mut());
         snapshot = subscription.delivery_metrics().metrics;
-        if handler_started.load(Ordering::Acquire) && snapshot.lane_waiting == 1 {
+        if handler_started.load() && snapshot.lane_waiting == 1 {
             break;
         }
     }
-    assert!(
-        handler_started.load(Ordering::Acquire),
-        "first delivery handler started"
-    );
+    assert!(handler_started.load(), "first delivery handler started");
     assert_eq!(snapshot.lane_waiting, 1, "Decode Reject waits behind the started lane");
     assert_eq!(spi.settlement_count(), 0, "neither delivery has settled before stop");
 
     if explicit_close {
-        finish_handler.store(true, Ordering::Release);
+        finish_handler.store(true);
         drop(runner);
         block_on(subscription.close()).expect("explicit close succeeds");
     } else {
@@ -5845,7 +5810,7 @@ fn assert_buffered_decode_reject_is_abandoned_on_stop(explicit_close: bool) {
             crate::support::manual_async::poll_once(shutdown.as_mut()),
             Poll::Pending
         ));
-        finish_handler.store(true, Ordering::Release);
+        finish_handler.store(true);
         drop(runner);
         let _ = block_on(shutdown).expect("Immediate shutdown succeeds");
     }
@@ -5911,7 +5876,7 @@ fn test_async_codec_decode_panic_is_contained_and_stops_without_settlement() {
         }
         fn decode(&self, payload: &EncodedPayload) -> Result<String, CodecError> {
             let bytes = payload.bytes();
-            if !self.panicked.swap(true, Ordering::AcqRel) {
+            if !self.panicked.swap(true) {
                 panic!("synthetic decode panic");
             }
             String::from_utf8(bytes.to_vec()).map_err(|source| CodecError::Decode {
@@ -5930,7 +5895,7 @@ fn test_async_codec_decode_panic_is_contained_and_stops_without_settlement() {
     let observed = diagnostic_seen.clone();
     let _observer = bus.observe_diagnostics(move |diagnostic| {
         if matches!(diagnostic, Diagnostic::InternalFailure { origin, .. } if origin.as_ref() == "receive_boundary") {
-            observed.store(true, Ordering::Release);
+            observed.store(true);
         }
     });
     let subscription = block_on(bus.subscribe(SubscribeRequest::new("panic-codec", topic.clone()).unwrap())).unwrap();
@@ -5957,7 +5922,7 @@ fn test_async_codec_decode_panic_is_contained_and_stops_without_settlement() {
         block_on(subscription.run(move |_| {
             let handled = handled_by_runner.clone();
             async move {
-                handled.fetch_add(1, Ordering::AcqRel);
+                handled.fetch_add(1);
                 Ok(())
             }
         }))
@@ -5978,8 +5943,8 @@ fn test_async_codec_decode_panic_is_contained_and_stops_without_settlement() {
                     }
                 )
     ));
-    assert!(diagnostic_seen.load(Ordering::Acquire));
-    assert_eq!(handled.load(Ordering::Acquire), 0);
+    assert!(diagnostic_seen.load());
+    assert_eq!(handled.load(), 0);
     assert!(
         spi.settlement_dispositions().is_empty(),
         "codec panic must not accept, reject or retry the source token"
@@ -6011,7 +5976,7 @@ fn test_async_codec_decode_panic_is_contained_and_stops_without_settlement() {
     let recovered_handler = handled.clone();
     let recovered_runner = std::thread::spawn(move || {
         block_on(recovered.run(move |_| {
-            recovered_handler.fetch_add(1, Ordering::AcqRel);
+            recovered_handler.fetch_add(1);
             async { Ok(()) }
         }))
     });
@@ -6021,7 +5986,7 @@ fn test_async_codec_decode_panic_is_contained_and_stops_without_settlement() {
         }
         std::thread::sleep(std::time::Duration::from_millis(2));
     }
-    assert_eq!(handled.load(Ordering::Acquire), 1);
+    assert_eq!(handled.load(), 1);
     assert_eq!(
         recovered_spi.settlement_dispositions(),
         [DeliveryDisposition::Accept, DeliveryDisposition::Reject],
@@ -6158,7 +6123,7 @@ fn test_async_encoded_subscription_without_codec_fails_before_spi_subscribe() {
             SubscribeError::Capability(CapabilityError::CodecRequired)
         ));
     });
-    assert_eq!(0, spi.subscribe_calls.load(Ordering::Acquire));
+    assert_eq!(0, spi.subscribe_calls.load());
 }
 
 #[test]
@@ -6187,10 +6152,10 @@ fn test_shutdown_takes_over_a_paused_async_session_and_finishes_its_owned_task()
             let finish = finish_by_handler.clone();
             let calls = calls_by_handler.clone();
             async move {
-                calls.fetch_add(1, Ordering::AcqRel);
-                started.store(true, Ordering::Release);
+                calls.fetch_add(1);
+                started.store(true);
                 std::future::poll_fn(|context| {
-                    if finish.load(Ordering::Acquire) {
+                    if finish.load() {
                         std::task::Poll::Ready(Ok(()))
                     } else {
                         context.waker().wake_by_ref();
@@ -6202,19 +6167,19 @@ fn test_shutdown_takes_over_a_paused_async_session_and_finishes_its_owned_task()
         }));
         for _ in 0..100 {
             let _ = crate::support::manual_async::poll_once(run.as_mut());
-            if started.load(Ordering::Acquire) {
+            if started.load() {
                 break;
             }
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
-        assert!(started.load(Ordering::Acquire));
+        assert!(started.load());
         drop(run);
-        finish.store(true, Ordering::Release);
+        finish.store(true);
 
         let _ = bus.shutdown(ShutdownMode::Immediate).await.unwrap();
     });
 
-    assert_eq!(handler_calls.load(Ordering::Acquire), 1);
+    assert_eq!(handler_calls.load(), 1);
     assert_eq!(
         spi.settlement_count(),
         1,
@@ -6267,7 +6232,7 @@ fn test_cancelling_run_during_settle_keeps_token_for_idempotent_retry() {
         {
             let first_calls = handler_calls.clone();
             let mut first_run = Box::pin(subscription.run(move |_| {
-                first_calls.fetch_add(1, Ordering::SeqCst);
+                first_calls.seq_cst().fetch_add(1);
                 async { Ok(()) }
             }));
             std::future::poll_fn(|cx| {
@@ -6284,7 +6249,7 @@ fn test_cancelling_run_during_settle_keeps_token_for_idempotent_retry() {
         let next_calls = handler_calls.clone();
         let runner = std::thread::spawn(move || {
             block_on(subscription.run(move |_| {
-                next_calls.fetch_add(1, Ordering::SeqCst);
+                next_calls.seq_cst().fetch_add(1);
                 async { Ok(()) }
             }))
         });
@@ -6297,7 +6262,7 @@ fn test_cancelling_run_during_settle_keeps_token_for_idempotent_retry() {
         assert_eq!(spi.operation_log().iter().filter(|op| **op == "settle").count(), 2);
         assert_eq!(spi.settlement_count(), 1);
         assert_eq!(
-            handler_calls.load(Ordering::SeqCst),
+            handler_calls.load_seq_cst(),
             1,
             "resuming settlement must not rerun a completed handler"
         );
@@ -6336,9 +6301,9 @@ fn test_dropping_idle_wait_unregisters_signal_waker() {
                         let release = release.clone();
                         let waker = handler_waker.clone();
                         async move {
-                            started.store(true, Ordering::Release);
+                            started.store(true);
                             std::future::poll_fn(move |cx| {
-                                if release.load(Ordering::Acquire) {
+                                if release.load() {
                                     return Poll::Ready(Ok(()));
                                 }
                                 *waker.lock().unwrap() = Some(cx.waker().clone());
@@ -6352,12 +6317,12 @@ fn test_dropping_idle_wait_unregisters_signal_waker() {
         })
     };
     for _ in 0..100 {
-        if started.load(Ordering::Acquire) {
+        if started.load() {
             break;
         }
         std::thread::sleep(std::time::Duration::from_millis(2));
     }
-    assert!(started.load(Ordering::Acquire));
+    assert!(started.load());
     let (sender, receiver) = std::sync::mpsc::channel();
     let waker = Waker::from(Arc::new(WakeOnSignal(sender)));
     let mut context = Context::from_waker(&waker);
@@ -6366,7 +6331,7 @@ fn test_dropping_idle_wait_unregisters_signal_waker() {
     assert!(matches!(waiting.as_mut().poll(&mut context), Poll::Pending));
     drop(waiting);
 
-    release.store(true, Ordering::Release);
+    release.store(true);
     if let Some(waker) = handler_waker.lock().unwrap().take() {
         waker.wake();
     }
@@ -6411,7 +6376,7 @@ fn test_async_settlement_failure_retries_the_same_token_without_rerunning_handle
     ))));
     let calls = handler_calls.clone();
     let mut runner = Box::pin(subscription.run(move |_| {
-        calls.fetch_add(1, Ordering::SeqCst);
+        calls.seq_cst().fetch_add(1);
         async { Ok(()) }
     }));
     let mut context = Context::from_waker(Waker::noop());
@@ -6432,7 +6397,7 @@ fn test_async_settlement_failure_retries_the_same_token_without_rerunning_handle
     );
     assert_eq!(0, spi.settlement_count(), "a failed attempt is not recorded as settled");
     assert_eq!(1, spi.operation_log().iter().filter(|op| **op == "settle").count());
-    assert_eq!(1, handler_calls.load(Ordering::SeqCst), "handler has run once");
+    assert_eq!(1, handler_calls.load_seq_cst(), "handler has run once");
     assert_eq!(
         WaitOutcome::TimedOut,
         block_on(bus.wait_for_received_deliveries(&topic(), Some(Duration::ZERO))).expect("zero-time wait"),
@@ -6458,7 +6423,7 @@ fn test_async_settlement_failure_retries_the_same_token_without_rerunning_handle
     assert_eq!(1, spi.settlement_count(), "successful settlement is recorded once");
     assert_eq!(
         1,
-        handler_calls.load(Ordering::SeqCst),
+        handler_calls.load_seq_cst(),
         "settlement retry does not rerun handler"
     );
     assert_eq!(2, spi.operation_log().iter().filter(|op| **op == "settle").count());
@@ -6661,7 +6626,7 @@ fn test_shutdown_report_counts_ephemeral_delivery_after_handler_before_settlemen
     ))));
     let calls = handler_calls.clone();
     let mut runner = Box::pin(subscription.run(move |_| {
-        calls.fetch_add(1, Ordering::SeqCst);
+        calls.seq_cst().fetch_add(1);
         async { Ok(()) }
     }));
     let mut result = Poll::Pending;
@@ -6672,16 +6637,12 @@ fn test_shutdown_report_counts_ephemeral_delivery_after_handler_before_settlemen
         }
     }
     assert!(matches!(result, Poll::Ready(Err(ReceiveError::Stopped(_)))));
-    assert_eq!(1, handler_calls.load(Ordering::SeqCst));
+    assert_eq!(1, handler_calls.load_seq_cst());
     drop(runner);
 
     let report = block_on(bus.shutdown(ShutdownMode::Immediate)).expect("shutdown");
     assert_eq!(1, report.known_abandoned_deliveries);
-    assert_eq!(
-        1,
-        handler_calls.load(Ordering::SeqCst),
-        "cleanup must not rerun the handler"
-    );
+    assert_eq!(1, handler_calls.load_seq_cst(), "cleanup must not rerun the handler");
 }
 
 #[test]
@@ -6898,9 +6859,9 @@ fn test_immediate_shutdown_waits_for_runner_settlement_and_close_before_provider
                 let handler_release = handler_release.clone();
                 let handler_count = handler_count.clone();
                 async move {
-                    handler_count.fetch_add(1, Ordering::AcqRel);
-                    handler_started.store(true, Ordering::Release);
-                    while !handler_release.load(Ordering::Acquire) {
+                    handler_count.fetch_add(1);
+                    handler_started.store(true);
+                    while !handler_release.load() {
                         std::thread::yield_now();
                     }
                     Ok(())
@@ -6908,12 +6869,12 @@ fn test_immediate_shutdown_waits_for_runner_settlement_and_close_before_provider
             }))
         });
         for _ in 0..100 {
-            if started.load(Ordering::Acquire) {
+            if started.load() {
                 break;
             }
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
-        assert!(started.load(Ordering::Acquire));
+        assert!(started.load());
         let shutdown_bus = bus.clone();
         let shutdown_polled = Arc::new(AtomicBool::new(false));
         let shutdown_polled_by_thread = shutdown_polled.clone();
@@ -6922,20 +6883,20 @@ fn test_immediate_shutdown_waits_for_runner_settlement_and_close_before_provider
             block_on(std::future::poll_fn(|context| match shutdown.as_mut().poll(context) {
                 Poll::Ready(result) => Poll::Ready(result),
                 Poll::Pending => {
-                    shutdown_polled_by_thread.store(true, Ordering::Release);
+                    shutdown_polled_by_thread.store(true);
                     Poll::Pending
                 }
             }))
         });
         for _ in 0..500 {
-            if shutdown_polled.load(Ordering::Acquire) {
+            if shutdown_polled.load() {
                 break;
             }
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
-        assert!(shutdown_polled.load(Ordering::Acquire));
+        assert!(shutdown_polled.load());
         let shutdown_started_early = spi.operation_log().contains(&"shutdown");
-        release.store(true, Ordering::Release);
+        release.store(true);
         runner.join().unwrap().unwrap();
         let _ = shutdown.join().unwrap().unwrap();
         assert!(
@@ -6954,7 +6915,7 @@ fn test_immediate_shutdown_waits_for_runner_settlement_and_close_before_provider
             "expected settle < close < shutdown, got {operations:?}"
         );
         assert_eq!(
-            handlers.load(Ordering::Acquire),
+            handlers.load(),
             1,
             "queued delivery must not start after shutdown request"
         );

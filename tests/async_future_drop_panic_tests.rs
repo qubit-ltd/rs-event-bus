@@ -8,14 +8,13 @@
 //! Public async API regression probes for future destruction panics.
 mod support;
 
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::future::Future;
 use std::marker::PhantomData;
 use std::num::NonZeroUsize;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::task::Context;
 use std::task::Poll;
 use std::thread::sleep;
@@ -88,7 +87,7 @@ impl AsyncEventBusSpi for DropPanicSpi {
     }
 
     fn shutdown<'a>(&'a self, mode: ShutdownMode) -> SpiFuture<'a, Result<ShutdownOutcome, SpiError>> {
-        if self.shutdown_drop_panic && self.drops.load(Ordering::SeqCst) == 0 {
+        if self.shutdown_drop_panic && self.drops.load_seq_cst() == 0 {
             return Box::pin(ReadyShutdownDropPanic {
                 drops: self.drops.clone(),
             });
@@ -124,7 +123,7 @@ impl Drop for PendingSubscribeDropPanic {
             Poll::Pending => panic!("same-bus shutdown should be rejected immediately"),
         };
         *self.0.reentry.lock().unwrap() = Some(result);
-        self.0.drops.fetch_add(1, Ordering::SeqCst);
+        self.0.drops.seq_cst().fetch_add(1);
         panic!("subscribe future destructor panic");
     }
 }
@@ -152,7 +151,7 @@ impl AsyncEventSubscriptionSpi for CloseCountReceiver {
         self.inner.settle(token, disposition)
     }
     fn close<'a>(&'a mut self) -> SpiFuture<'a, Result<(), SpiError>> {
-        self.close_calls.fetch_add(1, Ordering::SeqCst);
+        self.close_calls.seq_cst().fetch_add(1);
         self.inner.close()
     }
 }
@@ -172,7 +171,7 @@ impl Future for ReadySubscribeDropPanic<'_> {
 
 impl Drop for ReadySubscribeDropPanic<'_> {
     fn drop(&mut self) {
-        self.drops.fetch_add(1, Ordering::SeqCst);
+        self.drops.seq_cst().fetch_add(1);
         panic!("ready subscribe future destructor panic");
     }
 }
@@ -198,7 +197,7 @@ impl Future for ReadySubscribeErrorDropPanic {
 
 impl Drop for ReadySubscribeErrorDropPanic {
     fn drop(&mut self) {
-        self.drops.fetch_add(1, Ordering::SeqCst);
+        self.drops.seq_cst().fetch_add(1);
         panic!("ready error subscribe future destructor panic");
     }
 }
@@ -220,7 +219,7 @@ impl AsyncEventBusSpi for ReadyErrorDropSubscribeSpi {
         &'a self,
         request: SpiSubscriptionRequest,
     ) -> SpiFuture<'a, Result<Box<dyn AsyncEventSubscriptionSpi>, SpiError>> {
-        if self.calls.fetch_add(1, Ordering::SeqCst) == 0 {
+        if self.calls.seq_cst().fetch_add(1) == 0 {
             Box::pin(ReadySubscribeErrorDropPanic {
                 drops: self.drops.clone(),
             })
@@ -280,7 +279,7 @@ impl AsyncEventBusSpi for SubscribeDropPanicSpi {
         &'a self,
         request: SpiSubscriptionRequest,
     ) -> SpiFuture<'a, Result<Box<dyn AsyncEventSubscriptionSpi>, SpiError>> {
-        if self.calls.fetch_add(1, Ordering::SeqCst) == 0 {
+        if self.calls.seq_cst().fetch_add(1) == 0 {
             Box::pin(PendingSubscribeDropPanic(self.probe.clone()))
         } else {
             self.inner.subscribe(request)
@@ -320,7 +319,7 @@ fn test_async_subscribe_drop_panic_preserves_registration_and_result() {
     ));
     let cancelled = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(subscribe)));
     assert!(cancelled.is_ok(), "cancel cleanup panic must not escape drop");
-    assert_eq!(probe.drops.load(Ordering::SeqCst), 1);
+    assert_eq!(probe.drops.load_seq_cst(), 1);
     assert!(matches!(
         probe.reentry.lock().unwrap().take().unwrap(),
         Err(ShutdownError::Lifecycle(LifecycleError::WouldDeadlock {
@@ -350,9 +349,9 @@ fn test_async_subscribe_ready_result_survives_future_drop_panic() {
     let subscription =
         block_on(bus.subscribe(SubscribeRequest::new("ready", Topic::<u32>::new("subscribe-ready").unwrap()).unwrap()))
             .expect("ready receiver must be retained across destructor panic");
-    assert_eq!(drops.load(Ordering::SeqCst), 1);
+    assert_eq!(drops.load_seq_cst(), 1);
     let _ = block_on(bus.shutdown(ShutdownMode::Immediate)).expect("shutdown closes admitted receiver");
-    assert_eq!(close_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(close_calls.load_seq_cst(), 1);
     drop(subscription);
 }
 
@@ -374,7 +373,7 @@ fn test_async_subscribe_ready_error_survives_future_drop_panic() {
         Ok(_) => panic!("provider error remains the subscribe outcome"),
         Err(error) => error,
     };
-    assert_eq!(drops.load(Ordering::SeqCst), 1);
+    assert_eq!(drops.load_seq_cst(), 1);
     let SubscribeError::Spi(error) = error else {
         panic!("expected original SPI error");
     };
@@ -412,7 +411,7 @@ impl Future for AcceptThenDropPanic {
 }
 impl Drop for AcceptThenDropPanic {
     fn drop(&mut self) {
-        self.0.fetch_add(1, Ordering::SeqCst);
+        self.0.seq_cst().fetch_add(1);
         panic!("provider future cleanup panic");
     }
 }
@@ -434,7 +433,7 @@ impl<T> Future for PendingCleanupDropPanic<T> {
 }
 impl<T> Drop for PendingCleanupDropPanic<T> {
     fn drop(&mut self) {
-        self.0.fetch_add(1, Ordering::SeqCst);
+        self.0.seq_cst().fetch_add(1);
         panic!("pending cleanup future destructor panic");
     }
 }
@@ -475,7 +474,7 @@ impl AsyncEventBusSpi for PendingCleanupDropPanicSpi {
         })
     }
     fn shutdown<'a>(&'a self, mode: ShutdownMode) -> SpiFuture<'a, Result<ShutdownOutcome, SpiError>> {
-        if self.pending_shutdown && self.shutdown_calls.fetch_add(1, Ordering::SeqCst) == 0 {
+        if self.pending_shutdown && self.shutdown_calls.seq_cst().fetch_add(1) == 0 {
             Box::pin(PendingCleanupDropPanic(self.shutdown_drops.clone(), PhantomData))
         } else {
             self.inner.shutdown(mode)
@@ -501,7 +500,7 @@ impl AsyncEventSubscriptionSpi for PendingCleanupDropPanicReceiver {
         self.inner.settle(token, disposition)
     }
     fn close<'a>(&'a mut self) -> SpiFuture<'a, Result<(), SpiError>> {
-        if self.pending_close && self.close_calls.fetch_add(1, Ordering::SeqCst) == 0 {
+        if self.pending_close && self.close_calls.seq_cst().fetch_add(1) == 0 {
             Box::pin(PendingCleanupDropPanic(self.close_drops.clone(), PhantomData))
         } else {
             self.inner.close()
@@ -552,7 +551,7 @@ fn test_pending_async_spi_cleanup_drop_panic_preserves_shutdown_progress() {
         shutdown.as_mut().poll(&mut Context::from_waker(waker)),
         Poll::Ready(Err(ShutdownError::TimedOut { timeout: elapsed })) if elapsed == timeout
     ));
-    assert_eq!(close_drops.load(Ordering::SeqCst), 1);
+    assert_eq!(close_drops.load_seq_cst(), 1);
     assert!(bus.shutdown_report().is_none());
     assert!(block_on(bus.shutdown(ShutdownMode::Immediate)).is_ok());
     assert!(bus.shutdown_report().is_some());
@@ -567,7 +566,7 @@ fn test_pending_async_spi_cleanup_drop_panic_preserves_shutdown_progress() {
         shutdown.as_mut().poll(&mut Context::from_waker(waker)),
         Poll::Ready(Err(ShutdownError::TimedOut { timeout: elapsed })) if elapsed == timeout
     ));
-    assert_eq!(shutdown_drops.load(Ordering::SeqCst), 1);
+    assert_eq!(shutdown_drops.load_seq_cst(), 1);
     assert!(bus.shutdown_report().is_none());
     assert!(block_on(bus.shutdown(ShutdownMode::Immediate)).is_ok());
     assert!(bus.shutdown_report().is_some());
@@ -596,7 +595,7 @@ fn test_pending_async_spi_cleanup_drop_panic_preserves_shutdown_progress() {
     }
     assert!(graceful_result.is_some_and(|result| result.is_ok()));
     assert!(immediate_result.is_some_and(|result| result.is_ok()));
-    assert_eq!(shutdown_drops.load(Ordering::SeqCst), 1);
+    assert_eq!(shutdown_drops.load_seq_cst(), 1);
     assert!(bus.shutdown_report().is_some());
 
     let clock = ManualMonotonicClock::new();
@@ -607,13 +606,13 @@ fn test_pending_async_spi_cleanup_drop_panic_preserves_shutdown_progress() {
     assert!(shutdown.as_mut().poll(&mut Context::from_waker(waker)).is_pending());
     let drop_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(shutdown)));
     assert!(drop_result.is_ok(), "cancelling shutdown must not unwind");
-    assert_eq!(shutdown_drops.load(Ordering::SeqCst), 1);
+    assert_eq!(shutdown_drops.load_seq_cst(), 1);
     assert!(block_on(bus.shutdown(ShutdownMode::Immediate)).is_ok());
     assert!(bus.shutdown_report().is_some());
 }
 impl Drop for PendingThenDropPanic {
     fn drop(&mut self) {
-        self.0.fetch_add(1, Ordering::SeqCst);
+        self.0.seq_cst().fetch_add(1);
         panic!("pending provider future cleanup panic");
     }
 }
@@ -639,11 +638,7 @@ fn test_future_drop_panic_public_async_publish_cancellation_has_no_result() {
     ));
     let cleanup = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(publish)));
     assert!(cleanup.is_ok(), "cancel cleanup panic must not escape Drop");
-    assert_eq!(
-        drops.load(Ordering::SeqCst),
-        1,
-        "pending provider future is destroyed once"
-    );
+    assert_eq!(drops.load_seq_cst(), 1, "pending provider future is destroyed once");
     assert_eq!(
         bus.publish_metrics().attempts,
         1,
@@ -664,14 +659,10 @@ fn test_async_cancelled_spi_drop_rejects_same_bus_shutdown_publish() {
     );
     drop(publish);
 
-    assert_eq!(
-        drops.load(Ordering::SeqCst),
-        1,
-        "pending publish future is destroyed once"
-    );
-    assert_eq!(reentry.drops.load(Ordering::SeqCst), 1);
+    assert_eq!(drops.load_seq_cst(), 1, "pending publish future is destroyed once");
+    assert_eq!(reentry.drops.load_seq_cst(), 1);
     assert!(
-        !reentry.pending.load(Ordering::SeqCst),
+        !reentry.pending.load_seq_cst(),
         "nested shutdown must not remain pending"
     );
     assert!(matches!(
@@ -719,11 +710,7 @@ fn test_future_drop_panic_public_async_publish_ready_cleanup_becomes_uncertain_s
     );
     let source = std::error::Error::source(&error).expect("provider panic source is retained");
     assert!(source.to_string().contains("provider future cleanup panicked"));
-    assert_eq!(
-        drops.load(Ordering::SeqCst),
-        1,
-        "the provider future must be destroyed once"
-    );
+    assert_eq!(drops.load_seq_cst(), 1, "the provider future must be destroyed once");
     assert_eq!(
         bus.publish_metrics().attempts,
         1,
@@ -745,7 +732,7 @@ impl Future for ReadyShutdownDropPanic {
 
 impl Drop for ReadyShutdownDropPanic {
     fn drop(&mut self) {
-        self.drops.fetch_add(1, Ordering::SeqCst);
+        self.drops.seq_cst().fetch_add(1);
         panic!("provider shutdown future cleanup panic");
     }
 }
@@ -771,11 +758,7 @@ fn test_finished_async_spi_cleanup_drop_panic_is_structured() {
             ..
         }))
     ));
-    assert_eq!(
-        drops.load(Ordering::SeqCst),
-        1,
-        "failed cleanup future is dropped exactly once"
-    );
+    assert_eq!(drops.load_seq_cst(), 1, "failed cleanup future is dropped exactly once");
     assert!(
         bus.shutdown_report().is_none(),
         "failed cleanup must not publish its report"
@@ -841,7 +824,7 @@ impl AsyncEventSubscriptionSpi for DropPanicCloseReceiver {
         self.inner.settle(token, disposition)
     }
     fn close<'a>(&'a mut self) -> SpiFuture<'a, Result<(), SpiError>> {
-        if self.closes.fetch_add(1, Ordering::SeqCst) == 0 {
+        if self.closes.seq_cst().fetch_add(1) == 0 {
             Box::pin(ReadyCloseDropPanic(self.drops.clone()))
         } else {
             self.inner.close()
@@ -858,7 +841,7 @@ impl Future for ReadyCloseDropPanic {
 }
 impl Drop for ReadyCloseDropPanic {
     fn drop(&mut self) {
-        self.0.fetch_add(1, Ordering::SeqCst);
+        self.0.seq_cst().fetch_add(1);
         panic!("provider receiver close future cleanup panic");
     }
 }
@@ -884,18 +867,14 @@ fn test_finished_receiver_close_drop_panic_is_structured_and_retryable() {
         format!("{first:?}").contains("provider_panicked"),
         "structured close error retains panic kind"
     );
-    assert_eq!(
-        drops.load(Ordering::SeqCst),
-        1,
-        "failed close future is dropped exactly once"
-    );
-    assert_eq!(closes.load(Ordering::SeqCst), 1);
+    assert_eq!(drops.load_seq_cst(), 1, "failed close future is dropped exactly once");
+    assert_eq!(closes.load_seq_cst(), 1);
 
     assert!(
         block_on(subscription.close()).is_ok(),
         "receiver remains available for close retry"
     );
-    assert_eq!(closes.load(Ordering::SeqCst), 2);
+    assert_eq!(closes.load_seq_cst(), 2);
 }
 
 struct HandlerDropPanic {
@@ -916,7 +895,7 @@ impl Drop for HandlerDropPanic {
         if let Some(clock) = &self.clock {
             clock.advance(Duration::from_nanos(11)).unwrap();
         }
-        self.drops.fetch_add(1, Ordering::SeqCst);
+        self.drops.seq_cst().fetch_add(1);
         panic!("handler future cleanup panic");
     }
 }
@@ -981,11 +960,7 @@ fn test_future_drop_panic_public_async_subscription_handler_cleanup_is_classifie
     );
     assert!(runner_result.is_ok(), "subscription runner thread must not unwind");
     assert!(runner_result.unwrap().is_ok(), "subscription run must finish cleanly");
-    assert_eq!(
-        drops.load(Ordering::SeqCst),
-        1,
-        "handler future cleanup must be attempted once"
-    );
+    assert_eq!(drops.load_seq_cst(), 1, "handler future cleanup must be attempted once");
     let metrics = bus.delivery_metrics();
     assert_eq!(metrics.handler_duration_count, 1);
     assert_eq!(metrics.handler_duration_total_nanos, 7);
@@ -1010,7 +985,7 @@ struct HandlerPendingProbe {
 impl Future for HandlerPendingProbe {
     type Output = Result<(), qubit_event_bus::DeliveryError>;
     fn poll(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Self::Output> {
-        if self.polls.fetch_add(1, Ordering::SeqCst) == 0 {
+        if self.polls.seq_cst().fetch_add(1) == 0 {
             self.clock.advance(Duration::from_nanos(7)).unwrap();
         }
         Poll::Pending
@@ -1019,7 +994,7 @@ impl Future for HandlerPendingProbe {
 impl Drop for HandlerPendingProbe {
     fn drop(&mut self) {
         self.clock.advance(Duration::from_nanos(11)).unwrap();
-        self.drops.fetch_add(1, Ordering::SeqCst);
+        self.drops.seq_cst().fetch_add(1);
     }
 }
 
@@ -1061,16 +1036,16 @@ fn test_async_handler_duration_boundary_pending_actual_disposal_includes_drop() 
     }));
     for _ in 0..8 {
         assert!(poll_once(run.as_mut()).is_pending());
-        if polls.load(Ordering::SeqCst) > 0 {
+        if polls.load_seq_cst() > 0 {
             break;
         }
     }
-    assert!(polls.load(Ordering::SeqCst) > 0, "pending handler was polled");
+    assert!(polls.load_seq_cst() > 0, "pending handler was polled");
     assert_eq!(bus.delivery_metrics().handler_duration_count, 0);
     drop(run);
     drop(subscription);
     assert_eq!(
-        drops.load(Ordering::SeqCst),
+        drops.load_seq_cst(),
         1,
         "dropping paused subscription actually destroys handler future"
     );
@@ -1089,7 +1064,7 @@ impl Future for HandlerPollPanic {
 impl Drop for HandlerPollPanic {
     fn drop(&mut self) {
         self.clock.advance(Duration::from_nanos(11)).unwrap();
-        self.drops.fetch_add(1, Ordering::SeqCst);
+        self.drops.seq_cst().fetch_add(1);
     }
 }
 
@@ -1137,7 +1112,7 @@ fn test_async_handler_duration_boundary_poll_panic_includes_future_drop() {
         }))
     });
     let deadline = Instant::now() + Duration::from_secs(5);
-    while (spi.settlement_count() == 0 || drops.load(Ordering::SeqCst) == 0 || failure.lock().unwrap().is_none())
+    while (spi.settlement_count() == 0 || drops.load_seq_cst() == 0 || failure.lock().unwrap().is_none())
         && Instant::now() < deadline
     {
         sleep(Duration::from_millis(2));
@@ -1146,7 +1121,7 @@ fn test_async_handler_duration_boundary_poll_panic_includes_future_drop() {
         spi.settlement_count() > 0,
         "poll panic reaches existing failure handling"
     );
-    assert_eq!(drops.load(Ordering::SeqCst), 1);
+    assert_eq!(drops.load_seq_cst(), 1);
     let failure_message = failure.lock().unwrap().clone();
     assert!(
         failure_message
@@ -1218,7 +1193,7 @@ enum FutureDropFault {
 struct ReentryProbe {
     bus: Mutex<Option<AsyncEventBus>>,
     result: Mutex<Option<Result<(), ShutdownError>>>,
-    pending: std::sync::atomic::AtomicBool,
+    pending: qubit_atomic::atomic::primitive::AtomicBool,
     drops: AtomicUsize,
 }
 
@@ -1231,12 +1206,12 @@ impl ReentryProbe {
         {
             Poll::Ready(result) => Some(result.map(|_| ())),
             Poll::Pending => {
-                self.pending.store(true, Ordering::SeqCst);
+                self.pending.store_seq_cst(true);
                 None
             }
         };
         *self.result.lock().unwrap() = result;
-        self.drops.fetch_add(1, Ordering::SeqCst);
+        self.drops.seq_cst().fetch_add(1);
     }
 }
 
@@ -1257,7 +1232,7 @@ impl<T> Future for PendingShutdownReentry<T> {
 impl<T> Drop for PendingShutdownReentry<T> {
     fn drop(&mut self) {
         self.probe.trigger();
-        self.drops.fetch_add(1, Ordering::SeqCst);
+        self.drops.seq_cst().fetch_add(1);
         panic!("pending provider future cleanup panic");
     }
 }
@@ -1268,7 +1243,7 @@ struct FutureDropPanicBus {
     fault: FutureDropFault,
     drops: Arc<AtomicUsize>,
     settles: Arc<AtomicUsize>,
-    pending_receive_created: Arc<std::sync::atomic::AtomicBool>,
+    pending_receive_created: Arc<qubit_atomic::atomic::primitive::AtomicBool>,
     reentry: Arc<ReentryProbe>,
 }
 
@@ -1327,13 +1302,13 @@ struct FutureDropPanicReceiver {
     drops: Arc<AtomicUsize>,
     receives: Arc<AtomicUsize>,
     settles: Arc<AtomicUsize>,
-    pending_receive_created: Arc<std::sync::atomic::AtomicBool>,
+    pending_receive_created: Arc<qubit_atomic::atomic::primitive::AtomicBool>,
     reentry: Arc<ReentryProbe>,
 }
 
 impl AsyncEventSubscriptionSpi for FutureDropPanicReceiver {
     fn receive<'a>(&'a mut self, timeout: Duration) -> SpiFuture<'a, Result<ReceiveOutcome, SpiError>> {
-        let call = self.receives.fetch_add(1, Ordering::SeqCst);
+        let call = self.receives.seq_cst().fetch_add(1);
         if self.targeted && matches!(self.fault, FutureDropFault::ReadyReceive) && call == 0 {
             return Box::pin(ReadyReceiveDropPanic {
                 inner: self.inner.receive(timeout),
@@ -1341,7 +1316,7 @@ impl AsyncEventSubscriptionSpi for FutureDropPanicReceiver {
             });
         }
         if self.targeted && matches!(self.fault, FutureDropFault::PendingReceiveReentryAfterFirst) && call == 1 {
-            self.pending_receive_created.store(true, Ordering::Release);
+            self.pending_receive_created.store(true);
             return Box::pin(PendingShutdownReentry {
                 probe: self.reentry.clone(),
                 drops: self.drops.clone(),
@@ -1356,7 +1331,7 @@ impl AsyncEventSubscriptionSpi for FutureDropPanicReceiver {
         token: &SettlementToken,
         disposition: DeliveryDisposition,
     ) -> SpiFuture<'a, Result<(), SpiError>> {
-        let call = self.settles.fetch_add(1, Ordering::SeqCst);
+        let call = self.settles.seq_cst().fetch_add(1);
         if self.targeted && matches!(self.fault, FutureDropFault::ReadySettleSuccess) {
             return Box::pin(ReadySettleDropPanic {
                 result: Some(Ok(())),
@@ -1406,7 +1381,7 @@ impl Future for ReadyReceiveDropPanic<'_> {
 
 impl Drop for ReadyReceiveDropPanic<'_> {
     fn drop(&mut self) {
-        self.drops.fetch_add(1, Ordering::SeqCst);
+        self.drops.seq_cst().fetch_add(1);
         panic!("provider receive future cleanup panic");
     }
 }
@@ -1426,7 +1401,7 @@ impl Future for ReadySettleDropPanic {
 
 impl Drop for ReadySettleDropPanic {
     fn drop(&mut self) {
-        self.drops.fetch_add(1, Ordering::SeqCst);
+        self.drops.seq_cst().fetch_add(1);
         panic!("provider settle future cleanup panic");
     }
 }
@@ -1439,17 +1414,17 @@ fn future_drop_panic_bus(
     FakeAsyncEventBusSpi,
     Arc<AtomicUsize>,
     Arc<AtomicUsize>,
-    Arc<std::sync::atomic::AtomicBool>,
+    Arc<qubit_atomic::atomic::primitive::AtomicBool>,
     Arc<ReentryProbe>,
 ) {
     let inner = FakeAsyncEventBusSpi::new();
     let drops = Arc::new(AtomicUsize::new(0));
     let settles = Arc::new(AtomicUsize::new(0));
-    let pending_receive_created = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let pending_receive_created = Arc::new(qubit_atomic::atomic::primitive::AtomicBool::new(false));
     let reentry = Arc::new(ReentryProbe {
         bus: Mutex::new(None),
         result: Mutex::new(None),
-        pending: std::sync::atomic::AtomicBool::new(false),
+        pending: qubit_atomic::atomic::primitive::AtomicBool::new(false),
         drops: AtomicUsize::new(0),
     });
     let spi = Arc::new(FutureDropPanicBus {
@@ -1495,8 +1470,8 @@ fn test_async_cancelled_spi_drop_rejects_same_bus_shutdown_receive() {
     let first = block_on(bus.subscribe(SubscribeRequest::new("first", first_topic.clone()).unwrap())).unwrap();
     let second = block_on(bus.subscribe(SubscribeRequest::new("second", second_topic.clone()).unwrap())).unwrap();
 
-    let first_started = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let release_first = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let first_started = Arc::new(qubit_atomic::atomic::primitive::AtomicBool::new(false));
+    let release_first = Arc::new(qubit_atomic::atomic::primitive::AtomicBool::new(false));
     let first_wakers = Arc::new(Mutex::new(Vec::<std::task::Waker>::new()));
     let first_runner = {
         let started = first_started.clone();
@@ -1508,9 +1483,9 @@ fn test_async_cancelled_spi_drop_rejects_same_bus_shutdown_receive() {
                 let release = release.clone();
                 let wakers = wakers.clone();
                 async move {
-                    started.store(true, Ordering::Release);
+                    started.store(true);
                     std::future::poll_fn(move |context| {
-                        if release.load(Ordering::Acquire) {
+                        if release.load() {
                             return Poll::Ready(Ok(()));
                         }
                         wakers.lock().unwrap().push(context.waker().clone());
@@ -1522,46 +1497,36 @@ fn test_async_cancelled_spi_drop_rejects_same_bus_shutdown_receive() {
         })
     };
     let _ = block_on(bus.publish(PublishRequest::new(first_topic, 1).unwrap())).unwrap();
-    wait_for(
-        || first_started.load(Ordering::Acquire),
-        "first handler to hold the slot",
-    );
+    wait_for(|| first_started.load(), "first handler to hold the slot");
 
     let second_calls = Arc::new(AtomicUsize::new(0));
     let second_runner = {
         let second_calls = second_calls.clone();
         spawn(move || {
             block_on(second.run(move |_| {
-                second_calls.fetch_add(1, Ordering::SeqCst);
+                second_calls.seq_cst().fetch_add(1);
                 async { Ok(()) }
             }))
         })
     };
     let _ = block_on(bus.publish(PublishRequest::new(second_topic, 2).unwrap())).unwrap();
     wait_for(
-        || pending_receive_created.load(Ordering::Acquire),
+        || pending_receive_created.load(),
         "second subscription to wait in receive after buffering a message",
     );
 
-    release_first.store(true, Ordering::Release);
+    release_first.store(true);
     for waker in std::mem::take(&mut *first_wakers.lock().unwrap()) {
         waker.wake();
     }
     wait_for(
-        || second_calls.load(Ordering::SeqCst) == 1,
+        || second_calls.load_seq_cst() == 1,
         "scheduler grant to reach second handler",
     );
-    wait_for(
-        || reentry.drops.load(Ordering::SeqCst) == 1,
-        "cancelled receive future cleanup",
-    );
-    assert_eq!(
-        drops.load(Ordering::SeqCst),
-        1,
-        "pending receive future is destroyed once"
-    );
+    wait_for(|| reentry.drops.load_seq_cst() == 1, "cancelled receive future cleanup");
+    assert_eq!(drops.load_seq_cst(), 1, "pending receive future is destroyed once");
     assert!(
-        !reentry.pending.load(Ordering::SeqCst),
+        !reentry.pending.load_seq_cst(),
         "nested shutdown must not remain pending"
     );
     assert!(matches!(
@@ -1587,17 +1552,17 @@ fn test_ready_receive_drop_panic_preserves_message_for_handler() {
         let calls = calls.clone();
         spawn(move || {
             block_on(subscription.run(move |_| {
-                calls.fetch_add(1, Ordering::SeqCst);
+                calls.seq_cst().fetch_add(1);
                 async { Ok(()) }
             }))
         })
     };
     let _ = block_on(bus.publish(PublishRequest::new(topic, 7).unwrap())).unwrap();
     wait_for(
-        || calls.load(Ordering::SeqCst) == 1,
+        || calls.load_seq_cst() == 1,
         "message handler after receive destructor panic",
     );
-    wait_for(|| drops.load(Ordering::SeqCst) == 1, "completed receive future cleanup");
+    wait_for(|| drops.load_seq_cst() == 1, "completed receive future cleanup");
     let _ = block_on(bus.shutdown(ShutdownMode::Immediate)).unwrap();
     runner.join().unwrap().unwrap();
 }
@@ -1617,17 +1582,13 @@ fn test_finished_settle_drop_panic_is_not_recorded_as_cancellation() {
         let result = block_on(subscription.run({
             let calls = calls.clone();
             move |_| {
-                calls.fetch_add(1, Ordering::SeqCst);
+                calls.seq_cst().fetch_add(1);
                 async { Ok(()) }
             }
         }));
-        assert_eq!(
-            calls.load(Ordering::SeqCst),
-            1,
-            "terminal settlement must not rerun handler"
-        );
-        assert_eq!(settles.load(Ordering::SeqCst), 1);
-        assert_eq!(drops.load(Ordering::SeqCst), 1);
+        assert_eq!(calls.load_seq_cst(), 1, "terminal settlement must not rerun handler");
+        assert_eq!(settles.load_seq_cst(), 1);
+        assert_eq!(drops.load_seq_cst(), 1);
         match fault {
             FutureDropFault::ReadySettleSuccess => assert!(
                 matches!(
@@ -1668,33 +1629,25 @@ fn test_async_cancelled_spi_drop_rejects_same_bus_shutdown_settle() {
     let handler_calls = Arc::new(AtomicUsize::new(0));
     let first_calls = handler_calls.clone();
     let mut first_run = Box::pin(subscription.run(move |_| {
-        first_calls.fetch_add(1, Ordering::SeqCst);
+        first_calls.seq_cst().fetch_add(1);
         async { Ok(()) }
     }));
     for _ in 0..20 {
         let _ = poll_once(first_run.as_mut());
-        if settles.load(Ordering::SeqCst) == 1 {
+        if settles.load_seq_cst() == 1 {
             break;
         }
     }
-    assert_eq!(
-        settles.load(Ordering::SeqCst),
-        1,
-        "first settle attempt reached pending state"
-    );
+    assert_eq!(settles.load_seq_cst(), 1, "first settle attempt reached pending state");
     let cancellation = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(first_run)));
     assert!(
         cancellation.is_ok(),
         "pending settle cleanup panic must not escape cancellation"
     );
-    assert_eq!(reentry.drops.load(Ordering::SeqCst), 1);
-    assert_eq!(
-        drops.load(Ordering::SeqCst),
-        1,
-        "pending settlement future is destroyed once"
-    );
+    assert_eq!(reentry.drops.load_seq_cst(), 1);
+    assert_eq!(drops.load_seq_cst(), 1, "pending settlement future is destroyed once");
     assert!(
-        !reentry.pending.load(Ordering::SeqCst),
+        !reentry.pending.load_seq_cst(),
         "nested shutdown must not remain pending"
     );
     assert!(matches!(
@@ -1707,13 +1660,13 @@ fn test_async_cancelled_spi_drop_rejects_same_bus_shutdown_settle() {
     let next_calls = handler_calls.clone();
     let runner = spawn(move || {
         block_on(subscription.run(move |_| {
-            next_calls.fetch_add(1, Ordering::SeqCst);
+            next_calls.seq_cst().fetch_add(1);
             async { Ok(()) }
         }))
     });
-    wait_for(|| settles.load(Ordering::SeqCst) >= 2, "idempotent settlement retry");
+    wait_for(|| settles.load_seq_cst() >= 2, "idempotent settlement retry");
     assert_eq!(
-        handler_calls.load(Ordering::SeqCst),
+        handler_calls.load_seq_cst(),
         1,
         "retry must not rerun the completed handler"
     );

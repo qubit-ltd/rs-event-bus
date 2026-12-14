@@ -14,14 +14,13 @@ mod local_provider_tests {
 }
 mod support;
 
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::any::TypeId;
 use std::num::NonZeroU32;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::Weak;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 use std::thread::spawn;
 use std::time::Duration;
@@ -815,15 +814,15 @@ fn test_local_facade_serializes_same_ordering_key_and_preserves_enqueue_order() 
                 .expect("valid subscriber ID")
                 .with_options(options),
             move |delivery: Delivery<u32>| {
-                let current = active_by_handler.fetch_add(1, Ordering::AcqRel) + 1;
-                maximum_by_handler.fetch_max(current, Ordering::AcqRel);
+                let current = active_by_handler.fetch_add(1) + 1;
+                maximum_by_handler.fetch_max(current);
                 observed_by_handler.lock().unwrap().push(*delivery.payload());
                 if *delivery.payload() == 1 {
                     first_started_tx.send(()).unwrap();
                     release_first_rx.lock().unwrap().recv().unwrap();
                 }
                 done_by_handler.send(*delivery.payload()).unwrap();
-                active_by_handler.fetch_sub(1, Ordering::AcqRel);
+                active_by_handler.fetch_sub(1);
             },
         )
         .unwrap();
@@ -849,7 +848,7 @@ fn test_local_facade_serializes_same_ordering_key_and_preserves_enqueue_order() 
     );
 
     assert_eq!(*observed.lock().unwrap(), [1, 2]);
-    assert_eq!(max_active.load(Ordering::Acquire), 1);
+    assert_eq!(max_active.load(), 1);
     subscription.cancel().unwrap();
     let _ = bus.shutdown(ShutdownMode::Immediate).unwrap();
 }

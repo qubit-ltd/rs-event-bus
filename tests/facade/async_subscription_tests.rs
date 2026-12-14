@@ -8,13 +8,12 @@
 //! Public ordering handoff and reentrant wake contracts after scheduler
 //! migration.
 
+use qubit_atomic::atomic::primitive::AtomicBool;
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::future::Future;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::task::Context;
 use std::task::Poll;
 use std::task::Wake;
@@ -50,7 +49,7 @@ impl Wake for SnapshotWake {
     fn wake_by_ref(self: &Arc<Self>) {
         let snapshot = self.bus.delivery_metrics();
         assert!(snapshot.running_handlers <= 2);
-        self.calls.fetch_add(1, Ordering::SeqCst);
+        self.calls.seq_cst().fetch_add(1);
     }
 }
 
@@ -105,7 +104,7 @@ fn test_public_ordering_handoff_allows_reentrant_snapshot_waker() {
         handler_observed.lock().unwrap().push(value);
         let release = handler_release.clone();
         std::future::poll_fn(move |_| {
-            if value == 0 && !release.load(Ordering::SeqCst) {
+            if value == 0 && !release.load_seq_cst() {
                 Poll::Pending
             } else {
                 Poll::Ready(Ok(()))
@@ -122,14 +121,14 @@ fn test_public_ordering_handoff_allows_reentrant_snapshot_waker() {
         assert!(runner.as_mut().poll(&mut context).is_pending());
     }
     assert_eq!(*observed.lock().unwrap(), vec![0, 2]);
-    let before_handoff = wake.calls.load(Ordering::SeqCst);
-    release.store(true, Ordering::SeqCst);
+    let before_handoff = wake.calls.load_seq_cst();
+    release.store_seq_cst(true);
     for _ in 0..16 {
         assert!(runner.as_mut().poll(&mut context).is_pending());
     }
     assert_eq!(*observed.lock().unwrap(), vec![0, 2, 1]);
     assert!(
-        wake.calls.load(Ordering::SeqCst) > before_handoff,
+        wake.calls.load_seq_cst() > before_handoff,
         "lane completion must notify through the reentrant waker"
     );
     assert_eq!(bus.delivery_metrics().completed, 3);
