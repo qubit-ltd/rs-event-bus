@@ -7,9 +7,8 @@
 // =============================================================================
 //! One-way acknowledgement state shared across handler clones.
 
+use qubit_atomic::atomic::primitive::AtomicU8;
 use std::sync::Arc;
-use std::sync::atomic::AtomicU8;
-use std::sync::atomic::Ordering;
 
 use super::AcknowledgementError;
 use super::AcknowledgementState;
@@ -29,10 +28,17 @@ const NACKED: u8 = 2;
 /// acknowledgement.ack().unwrap();
 /// assert!(acknowledgement.is_acked());
 /// ```
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct Acknowledgement {
     /// Atomic state shared by every clone of this acknowledgement handle.
     state: Arc<AtomicU8>,
+}
+
+impl Default for Acknowledgement {
+    /// Creates a pending acknowledgement state shared by clones.
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl Acknowledgement {
@@ -43,7 +49,9 @@ impl Acknowledgement {
     #[must_use = "use the acknowledgement handle to complete or inspect the outcome"]
     #[inline]
     pub fn new() -> Self {
-        Self::default()
+        Self {
+            state: Arc::new(AtomicU8::new(PENDING)),
+        }
     }
 
     /// Returns the current state from the atomic handle.
@@ -53,7 +61,7 @@ impl Acknowledgement {
     #[must_use = "Use the returned state."]
     #[inline]
     pub fn state(&self) -> AcknowledgementState {
-        match self.state.load(Ordering::Acquire) {
+        match self.state.load() {
             ACKED => AcknowledgementState::Acknowledged,
             NACKED => AcknowledgementState::NegativelyAcknowledged,
             _ => AcknowledgementState::Pending,
@@ -132,10 +140,7 @@ impl Acknowledgement {
     /// Returns [`AcknowledgementError::AlreadyCompleted`] for a conflicting
     /// terminal decision.
     fn complete(&self, decision: u8) -> Result<(), AcknowledgementError> {
-        match self
-            .state
-            .compare_exchange(PENDING, decision, Ordering::AcqRel, Ordering::Acquire)
-        {
+        match self.state.compare_exchange(PENDING, decision) {
             Ok(_) => Ok(()),
             Err(current) if current == decision => Ok(()),
             Err(_) => Err(AcknowledgementError::AlreadyCompleted),

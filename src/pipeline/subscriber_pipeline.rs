@@ -483,6 +483,7 @@ fn ack_state_error(message: &'static str) -> DeliveryError {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use qubit_atomic::atomic::primitive::AtomicUsize;
     use std::alloc::GlobalAlloc;
     use std::alloc::Layout;
     use std::alloc::System;
@@ -490,8 +491,6 @@ pub(crate) mod tests {
     use std::future::Future;
     use std::pin::Pin;
     use std::sync::Arc;
-    use std::sync::atomic::AtomicUsize;
-    use std::sync::atomic::Ordering;
     use std::task::Context;
     use std::task::Poll;
     use std::task::Wake;
@@ -574,7 +573,7 @@ pub(crate) mod tests {
 
     impl Drop for PendingThenReadyFuture {
         fn drop(&mut self) {
-            self.drop_count.fetch_add(1, Ordering::Relaxed);
+            self.drop_count.relaxed().fetch_add(1);
         }
     }
 
@@ -592,7 +591,7 @@ pub(crate) mod tests {
 
     impl Drop for PendingFuture {
         fn drop(&mut self) {
-            self.drop_count.fetch_add(1, Ordering::Relaxed);
+            self.drop_count.relaxed().fetch_add(1);
         }
     }
 
@@ -602,7 +601,7 @@ pub(crate) mod tests {
         fn wake(self: Arc<Self>) {}
 
         fn wake_by_ref(self: &Arc<Self>) {
-            self.0.fetch_add(1, Ordering::Relaxed);
+            self.0.relaxed().fetch_add(1);
         }
     }
 
@@ -619,11 +618,11 @@ pub(crate) mod tests {
         let mut context = Context::from_waker(&waker);
 
         assert!(matches!(caught.as_mut().poll(&mut context), Poll::Pending));
-        assert_eq!(wake_counter.0.load(Ordering::Relaxed), 1);
+        assert_eq!(wake_counter.0.load_relaxed(), 1);
         assert!(matches!(caught.as_mut().poll(&mut context), Poll::Ready(Ok(()))));
         drop(caught);
 
-        assert_eq!(drop_count.load(Ordering::Relaxed), 1);
+        assert_eq!(drop_count.load_relaxed(), 1);
     }
 
     #[test]
@@ -638,7 +637,7 @@ pub(crate) mod tests {
         assert!(matches!(caught.as_mut().poll(&mut context), Poll::Pending));
         drop(caught);
 
-        assert_eq!(drop_count.load(Ordering::Relaxed), 1);
+        assert_eq!(drop_count.load_relaxed(), 1);
     }
 
     #[test]

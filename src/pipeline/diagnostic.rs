@@ -207,9 +207,8 @@ pub(crate) fn emit_diagnostic_owned(observers: Vec<Arc<DiagnosticObserver>>, dia
 
 #[cfg(test)]
 mod tests {
+    use qubit_atomic::atomic::primitive::AtomicUsize;
     use std::sync::Arc;
-    use std::sync::atomic::AtomicUsize;
-    use std::sync::atomic::Ordering;
 
     use super::Diagnostic;
     use super::DiagnosticObserver;
@@ -219,7 +218,7 @@ mod tests {
 
     impl Drop for DropProbe {
         fn drop(&mut self) {
-            self.0.fetch_add(1, Ordering::SeqCst);
+            self.0.seq_cst().fetch_add(1);
             panic!("observer capture drop");
         }
     }
@@ -234,7 +233,7 @@ mod tests {
             let capture = capture.clone();
             Arc::new(move |_| {
                 let _ = &capture;
-                calls_by_callback.fetch_add(1, Ordering::SeqCst);
+                calls_by_callback.seq_cst().fetch_add(1);
             })
         };
         drop(capture);
@@ -245,7 +244,7 @@ mod tests {
 
         emit_diagnostic_owned(vec![callback], &diagnostic);
 
-        assert_eq!(calls.load(Ordering::SeqCst), 1);
-        assert_eq!(drops.load(Ordering::SeqCst), 1);
+        assert_eq!(calls.load_seq_cst(), 1);
+        assert_eq!(drops.load_seq_cst(), 1);
     }
 }

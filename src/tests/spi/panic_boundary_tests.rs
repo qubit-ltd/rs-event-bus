@@ -7,10 +7,9 @@
 // =============================================================================
 //! Crate-internal source-chain contracts for provider panic classification.
 
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::error::Error;
 use std::panic::panic_any;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 
 use crate::SpiError;
 use crate::model::ProviderId;
@@ -25,19 +24,19 @@ impl Drop for PanicPayload {
     }
 }
 
-static NORMAL_DROPS: AtomicUsize = AtomicUsize::new(0);
+static NORMAL_DROPS: AtomicUsize = AtomicUsize::const_new(0);
 struct CountedPayload;
 impl Drop for CountedPayload {
     fn drop(&mut self) {
-        NORMAL_DROPS.fetch_add(1, Ordering::SeqCst);
+        NORMAL_DROPS.seq_cst().fetch_add(1);
     }
 }
 
-static SECONDARY_DROPS: AtomicUsize = AtomicUsize::new(0);
+static SECONDARY_DROPS: AtomicUsize = AtomicUsize::const_new(0);
 struct Secondary;
 impl Drop for Secondary {
     fn drop(&mut self) {
-        SECONDARY_DROPS.fetch_add(1, Ordering::SeqCst);
+        SECONDARY_DROPS.seq_cst().fetch_add(1);
         panic!("secondary destructor");
     }
 }
@@ -64,15 +63,15 @@ fn test_spi_boundary_contains_panicking_panic_payload_destructor() {
 
 #[test]
 fn test_spi_boundary_disposes_panic_payload_once_and_forgets_secondary() {
-    NORMAL_DROPS.store(0, Ordering::SeqCst);
-    SECONDARY_DROPS.store(0, Ordering::SeqCst);
+    NORMAL_DROPS.store_seq_cst(0);
+    SECONDARY_DROPS.store_seq_cst(0);
     let _ = catch_spi_call::<()>("test", "publish", None, || panic_any(CountedPayload));
-    assert_eq!(NORMAL_DROPS.load(Ordering::SeqCst), 1);
+    assert_eq!(NORMAL_DROPS.load_seq_cst(), 1);
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         catch_spi_call::<()>("test", "publish", None, || panic_any(Primary))
     }));
     assert!(result.is_ok());
-    assert_eq!(SECONDARY_DROPS.load(Ordering::SeqCst), 0);
+    assert_eq!(SECONDARY_DROPS.load_seq_cst(), 0);
 }
 
 #[test]

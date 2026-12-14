@@ -7,8 +7,7 @@
 // =============================================================================
 //! Internal counters shared by the notification publisher and its worker.
 
-use std::sync::atomic::AtomicU64;
-use std::sync::atomic::Ordering;
+use qubit_atomic::atomic::primitive::AtomicU64;
 
 use super::notification_stats_snapshot::NotificationStatsSnapshot;
 use crate::model::AdmissionOutcome;
@@ -63,7 +62,7 @@ impl NotificationStats {
     /// values are not guaranteed to represent one globally consistent instant.
     #[must_use = "Use the returned query result."]
     pub(super) fn snapshot(&self) -> NotificationStatsSnapshot {
-        let load = |counter: &AtomicU64| counter.load(Ordering::Relaxed);
+        let load = |counter: &AtomicU64| counter.load_relaxed();
         NotificationStatsSnapshot {
             enqueued: load(&self.enqueued),
             queue_full: load(&self.queue_full),
@@ -109,9 +108,7 @@ impl NotificationStats {
     /// # Parameters
     /// - `counter`: the counter to increment using a saturating update.
     pub(super) fn increment(counter: &AtomicU64) {
-        let _ = counter.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
-            Some(value.saturating_add(1))
-        });
+        counter.relaxed().fetch_saturating_add(1);
     }
 }
 
@@ -148,15 +145,11 @@ mod tests {
         assert_eq!(1, snapshot.admission_sent_unconfirmed());
         assert_eq!(1, snapshot.admission_dropped());
 
-        stats
-            .admission_sent_unconfirmed
-            .store(u64::MAX, std::sync::atomic::Ordering::Relaxed);
+        stats.admission_sent_unconfirmed.store_relaxed(u64::MAX);
         stats.record_admission(AdmissionOutcome::SentUnconfirmed);
         assert_eq!(u64::MAX, stats.snapshot().admission_sent_unconfirmed());
 
-        stats
-            .admission_accepted
-            .store(u64::MAX, std::sync::atomic::Ordering::Relaxed);
+        stats.admission_accepted.store_relaxed(u64::MAX);
         stats.record_admission(AdmissionOutcome::Accepted(AdmissionSummary::default()));
         let snapshot = stats.snapshot();
         assert_eq!(u64::MAX, snapshot.admission_accepted());
@@ -165,8 +158,6 @@ mod tests {
 
     #[test]
     fn test_capacity_rejection_counters_default_to_zero_and_saturate() {
-        use std::sync::atomic::Ordering;
-
         let stats = NotificationStats::default();
         let initial = stats.snapshot();
         assert_eq!(0, initial.queue_full());
@@ -174,10 +165,10 @@ mod tests {
         assert_eq!(0, initial.weight_capacity_rejections());
         assert_eq!(0, initial.oversized_weight_rejections());
 
-        stats.queue_full.store(u64::MAX, Ordering::Relaxed);
-        stats.queue_capacity_rejections.store(u64::MAX, Ordering::Relaxed);
-        stats.weight_capacity_rejections.store(u64::MAX, Ordering::Relaxed);
-        stats.oversized_weight_rejections.store(u64::MAX, Ordering::Relaxed);
+        stats.queue_full.store_relaxed(u64::MAX);
+        stats.queue_capacity_rejections.store_relaxed(u64::MAX);
+        stats.weight_capacity_rejections.store_relaxed(u64::MAX);
+        stats.oversized_weight_rejections.store_relaxed(u64::MAX);
         NotificationStats::increment(&stats.queue_full);
         NotificationStats::increment(&stats.queue_capacity_rejections);
         NotificationStats::increment(&stats.weight_capacity_rejections);

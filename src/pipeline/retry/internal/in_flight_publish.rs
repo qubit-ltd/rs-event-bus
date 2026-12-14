@@ -7,9 +7,8 @@
 // =============================================================================
 //! First-poll admission evidence retained when a provider attempt is dropped.
 
+use qubit_atomic::atomic::primitive::AtomicBool;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::Ordering;
 
 /// Retains conservative admission evidence if retry abandons an in-flight SPI
 /// call. Creating an unpolled attempt future does not create this guard.
@@ -26,7 +25,7 @@ impl Drop for InFlightPublish {
     /// a public failure or invoking error callbacks when the caller drops it.
     fn drop(&mut self) {
         if !self.completed {
-            self.seen_unknown.store(true, Ordering::Release);
+            self.seen_unknown.store(true);
         }
     }
 }

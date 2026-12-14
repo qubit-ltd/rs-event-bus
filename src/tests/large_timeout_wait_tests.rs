@@ -7,6 +7,7 @@
 // =============================================================================
 //! Exact wait-entry synchronization checks for the four large-timeout paths.
 
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::any::TypeId;
 use std::future::Future;
 use std::io;
@@ -17,8 +18,6 @@ use std::sync::Arc;
 use std::sync::Barrier;
 use std::sync::Condvar;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 use std::task::Context;
 use std::task::Poll;
@@ -1210,7 +1209,7 @@ impl EventBusSpi for ProviderGate {
             panic!("notification payload is native");
         };
         let value = payload.downcast_ref::<String>().expect("String payload").clone();
-        if self.calls.fetch_add(1, Ordering::AcqRel) == 0 {
+        if self.calls.fetch_add(1) == 0 {
             if let Some(sender) = self.entered_sender.lock().unwrap().take() {
                 sender.send(value.clone()).unwrap();
             }

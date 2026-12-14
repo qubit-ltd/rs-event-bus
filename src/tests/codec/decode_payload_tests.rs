@@ -7,10 +7,9 @@
 // =============================================================================
 //! Tests the crate-internal provider payload decoding contract.
 
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 
 use crate::codec::EventCodec;
 use crate::codec::decode_payload;
@@ -42,12 +41,12 @@ impl EventCodec<String> for TrackingCodec {
     }
 
     fn validate_metadata(&self, _: &EncodedPayload) -> Result<(), CodecError> {
-        self.validation_calls.fetch_add(1, Ordering::Relaxed);
+        self.validation_calls.relaxed().fetch_add(1);
         Ok(())
     }
 
     fn decode(&self, payload: &EncodedPayload) -> Result<String, CodecError> {
-        self.decode_calls.fetch_add(1, Ordering::Relaxed);
+        self.decode_calls.relaxed().fetch_add(1);
         String::from_utf8(payload.bytes().to_vec()).map_err(|source| CodecError::Decode {
             source: Box::new(source),
         })
@@ -83,8 +82,8 @@ fn test_decode_payload_decodes_encoded_value() {
     .expect("valid encoded payload decodes");
 
     assert_eq!(decoded.as_str(), "order-created");
-    assert_eq!(validation_calls.load(Ordering::Relaxed), 1);
-    assert_eq!(decode_calls.load(Ordering::Relaxed), 1);
+    assert_eq!(validation_calls.load_relaxed(), 1);
+    assert_eq!(decode_calls.load_relaxed(), 1);
 }
 
 #[test]
@@ -107,6 +106,6 @@ fn test_decode_payload_rejects_oversized_before_codec_callbacks() {
             limit: 4,
         }
     ));
-    assert_eq!(validation_calls.load(Ordering::Relaxed), 0);
-    assert_eq!(decode_calls.load(Ordering::Relaxed), 0);
+    assert_eq!(validation_calls.load_relaxed(), 0);
+    assert_eq!(decode_calls.load_relaxed(), 0);
 }

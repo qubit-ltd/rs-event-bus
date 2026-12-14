@@ -10,13 +10,12 @@
 #[path = "publisher/internal/mod.rs"]
 mod internal;
 
+use qubit_atomic::atomic::primitive::AtomicBool;
 use std::any::Any;
 use std::cell::Cell;
 use std::num::NonZeroUsize;
 use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use qubit_clock::Timer;
@@ -222,17 +221,14 @@ impl PublisherPipeline {
         )
         .await;
         match result {
-            Ok(acknowledgement) => Ok(self.finish_publish_success(
-                prepared,
-                acknowledgement,
-                possible_admission_seen.load(Ordering::Acquire),
-                observers,
-            )),
+            Ok(acknowledgement) => {
+                Ok(self.finish_publish_success(prepared, acknowledgement, possible_admission_seen.load(), observers))
+            }
             Err(error) => Err(self.finish_publish_failure(
                 &prepared,
                 error,
-                possible_admission_seen.load(Ordering::Acquire),
-                seen_admission.load(Ordering::Acquire),
+                possible_admission_seen.load(),
+                seen_admission.load(),
             )),
         }
     }
