@@ -11,8 +11,7 @@ use std::any::TypeId;
 use std::future::Future;
 use std::hint::black_box;
 use std::sync::Arc;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::task::Context;
 use std::task::Wake;
 use std::task::Waker;
@@ -53,7 +52,7 @@ impl Wake for CountWake {
     }
 
     fn wake_by_ref(self: &Arc<Self>) {
-        self.0.fetch_add(1, Ordering::Relaxed);
+        self.0.relaxed().fetch_add(1);
     }
 }
 
@@ -88,7 +87,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         println!(
             "scenario={scenario} operations_per_sample={OPERATIONS} samples_ns={samples:?} waker_callbacks={}",
-            first.0.load(Ordering::Relaxed) + second.0.load(Ordering::Relaxed)
+            first.0.load_relaxed() + second.0.load_relaxed()
         );
     }
     drop(pending);
@@ -129,7 +128,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     println!(
         "scenario=publish_receive_settle operations_per_sample={OPERATIONS} samples_ns={samples:?} waker_callbacks={}",
-        first.0.load(Ordering::Relaxed) + second.0.load(Ordering::Relaxed)
+        first.0.load_relaxed() + second.0.load_relaxed()
     );
     drop(receive);
     let _shutdown = black_box(futures_free_block_on(spi.shutdown(ShutdownMode::Immediate))?);

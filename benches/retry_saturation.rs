@@ -15,8 +15,7 @@ use std::sync::Arc;
 use std::sync::Condvar;
 use std::sync::Mutex;
 use std::sync::PoisonError;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::Ordering;
+use qubit_atomic::atomic::primitive::AtomicBool;
 use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
@@ -146,7 +145,7 @@ fn measure_independent_delivery_wait(bus: &EventBus) -> io::Result<Duration> {
         let first_attempt = Arc::new(AtomicBool::new(true));
         let _ = bus
             .subscribe(request, move |_| {
-                if first_attempt.swap(false, Ordering::AcqRel) {
+                if first_attempt.swap(false) {
                     if entry_tx.send(index).is_err() {
                         return Err(DeliveryError::Handler {
                             source: Box::new(io::Error::other("benchmark entry receiver was dropped")),

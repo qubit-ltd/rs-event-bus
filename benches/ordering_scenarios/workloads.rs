@@ -23,10 +23,9 @@ use std::pin::Pin;
 use std::pin::pin;
 use std::sync::Arc;
 use std::sync::OnceLock;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::AtomicU64;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
+use qubit_atomic::atomic::primitive::AtomicBool;
+use qubit_atomic::atomic::primitive::AtomicU64;
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::task::Context;
 use std::task::Poll;
 use std::task::Waker;
@@ -196,16 +195,17 @@ impl AsyncEventSubscriptionSpi for RetryReceiver {
         token: &SettlementToken,
         disposition: DeliveryDisposition,
     ) -> SpiFuture<'a, Result<(), SpiError>> {
-        self.counts.attempts.fetch_add(1, Ordering::Relaxed);
+        self.counts.attempts.relaxed().fetch_add(1);
         if disposition != DeliveryDisposition::Accept {
-            self.counts.wrong_dispositions.fetch_add(1, Ordering::Relaxed);
+            self.counts.wrong_dispositions.relaxed().fetch_add(1);
         }
         let Some(token) = token.downcast_ref::<RetryToken>() else {
             return Box::pin(async { Err(injected_error(false)) });
         };
         if token
             .remaining
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |left| left.checked_sub(1))
+            .relaxed()
+            .try_fetch_update(|left| left.checked_sub(1))
             .is_ok()
         {
             return Box::pin(async { Err(injected_error(true)) });
@@ -214,7 +214,7 @@ impl AsyncEventSubscriptionSpi for RetryReceiver {
         let counts = self.counts.clone();
         Box::pin(async move {
             operation.await?;
-            counts.successes.fetch_add(1, Ordering::Relaxed);
+            counts.successes.relaxed().fetch_add(1);
             Ok(())
         })
     }
@@ -248,7 +248,7 @@ impl Drop for GateRelease {
     /// Releases the gate; no worker waits on it after the runner is dropped.
     fn drop(&mut self) {
         let Self(gate) = self;
-        gate.store(true, Ordering::Relaxed);
+        gate.store_relaxed(true);
     }
 }
 
@@ -373,8 +373,8 @@ fn sample(workload: &str, operations: usize) -> Sample {
             let latencies = latencies.clone();
             Box::pin(handle.run(move |delivery| {
                 let index = *black_box(delivery.payload());
-                if gated && index != 0 && !healthy[index] && !released.load(Ordering::Relaxed) {
-                    early_hot.fetch_add(1, Ordering::Relaxed);
+                if gated && index != 0 && !healthy[index] && !released.load_relaxed() {
+                    early_hot.relaxed().fetch_add(1);
                 }
                 let released = released.clone();
                 let completed = completed.clone();
@@ -383,15 +383,15 @@ fn sample(workload: &str, operations: usize) -> Sample {
                 let started = started.clone();
                 let latencies = latencies.clone();
                 poll_fn(move |_| {
-                    if gated && index == 0 && !released.load(Ordering::Relaxed) {
+                    if gated && index == 0 && !released.load_relaxed() {
                         return Poll::Pending;
                     }
                     if let Some(start) = started.get() {
-                        latencies[index].store(start.elapsed().as_nanos() as u64, Ordering::Relaxed);
+                        latencies[index].store_relaxed(start.elapsed().as_nanos() as u64);
                     }
-                    completed.fetch_add(1, Ordering::Relaxed);
+                    completed.relaxed().fetch_add(1);
                     if healthy[index] {
-                        healthy_completed.fetch_add(1, Ordering::Relaxed);
+                        healthy_completed.relaxed().fetch_add(1);
                     }
                     Poll::Ready(Ok(()))
                 })
@@ -403,16 +403,16 @@ fn sample(workload: &str, operations: usize) -> Sample {
     let mut healthy_before_release = 0;
     let start = Instant::now();
     let _ = started.set(start);
-    while counts.successes.load(Ordering::Relaxed) != operations {
+    while counts.successes.load_relaxed() != operations {
         for runner in &mut runners {
             if black_box(runner.as_mut().poll(&mut context)).is_ready() {
                 runner_stopped = true;
                 break;
             }
         }
-        if gated && !released.load(Ordering::Relaxed) && healthy_completed.load(Ordering::Relaxed) >= healthy_target {
-            healthy_before_release = healthy_completed.load(Ordering::Relaxed);
-            released.store(true, Ordering::Relaxed);
+        if gated && !released.load_relaxed() && healthy_completed.load_relaxed() >= healthy_target {
+            healthy_before_release = healthy_completed.load_relaxed();
+            released.store_relaxed(true);
         }
         if runner_stopped {
             break;
@@ -424,28 +424,28 @@ fn sample(workload: &str, operations: usize) -> Sample {
     let _shutdown_report = block_on(bus.shutdown(ShutdownMode::Immediate)).unwrap();
     assert!(!runner_stopped, "runner terminated before the sample completed");
     assert_eq!(
-        completed.load(Ordering::Relaxed),
+        completed.load_relaxed(),
         operations,
         "incomplete handler sample"
     );
     assert_eq!(
-        counts.successes.load(Ordering::Relaxed),
+        counts.successes.load_relaxed(),
         operations,
         "incomplete settlement sample"
     );
-    assert_eq!(counts.attempts.load(Ordering::Relaxed), operations * (failures + 1));
-    assert_eq!(counts.wrong_dispositions.load(Ordering::Relaxed), 0);
+    assert_eq!(counts.attempts.load_relaxed(), operations * (failures + 1));
+    assert_eq!(counts.wrong_dispositions.load_relaxed(), 0);
     assert_eq!(
-        early_hot.load(Ordering::Relaxed),
+        early_hot.load_relaxed(),
         0,
         "same-key successor started before A0 release"
     );
     assert!(healthy_before_release >= healthy_target);
     Sample {
         wall_ns,
-        handler_backlog_latency_ns: latencies.iter().map(|value| value.load(Ordering::Relaxed)).collect(),
+        handler_backlog_latency_ns: latencies.iter().map(|value| value.load_relaxed()).collect(),
         healthy_before_release,
-        settlement_attempts: counts.attempts.load(Ordering::Relaxed),
+        settlement_attempts: counts.attempts.load_relaxed(),
     }
 }
 

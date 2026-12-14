@@ -12,8 +12,7 @@ use std::future::Future;
 use std::hint::black_box;
 use std::pin::pin;
 use std::sync::Arc;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::task::Context;
 use std::task::Poll;
 use std::task::Waker;
@@ -176,7 +175,7 @@ fn run_sync(destinations: usize, partial: bool, observer_count: usize) -> Vec<u1
             let observed = observed.clone();
             bus.observe_diagnostics(move |diagnostic| {
                 black_box(diagnostic);
-                observed.fetch_add(1, Ordering::Relaxed);
+                observed.relaxed().fetch_add(1);
             })
         })
         .collect::<Vec<_>>();
@@ -204,11 +203,11 @@ fn run_sync(destinations: usize, partial: bool, observer_count: usize) -> Vec<u1
     };
     let validation = bus.publish(validation_request).expect("validation publish succeeds");
     assert_eq!(validation.admission_outcome(), expected_outcome);
-    assert_eq!(observed.load(Ordering::Relaxed), observer_count * rejected);
-    observed.store(0, Ordering::Relaxed);
+    assert_eq!(observed.load_relaxed(), observer_count * rejected);
+    observed.store_relaxed(0);
     let mut samples = Vec::with_capacity(SAMPLES);
     for (batch, request_batch) in requests.iter_mut().enumerate() {
-        observed.store(0, Ordering::Relaxed);
+        observed.store_relaxed(0);
         let started = Instant::now();
         for request in std::mem::take(request_batch) {
             let receipt = bus.publish(black_box(request)).expect("publish succeeds");
@@ -216,7 +215,7 @@ fn run_sync(destinations: usize, partial: bool, observer_count: usize) -> Vec<u1
         }
         let elapsed = started.elapsed().as_nanos();
         assert_eq!(
-            observed.load(Ordering::Relaxed),
+            observed.load_relaxed(),
             observer_count * rejected * ITERATIONS,
             "observer receives one diagnostic per rejected destination"
         );
@@ -240,7 +239,7 @@ fn run_async(destinations: usize, partial: bool, observer_count: usize) -> Vec<u
             let observed = observed.clone();
             bus.observe_diagnostics(move |diagnostic| {
                 black_box(diagnostic);
-                observed.fetch_add(1, Ordering::Relaxed);
+                observed.relaxed().fetch_add(1);
             })
         })
         .collect::<Vec<_>>();
@@ -268,18 +267,18 @@ fn run_async(destinations: usize, partial: bool, observer_count: usize) -> Vec<u
     };
     let validation = block_on(bus.publish(validation_request)).expect("validation publish succeeds");
     assert_eq!(validation.admission_outcome(), expected_outcome);
-    assert_eq!(observed.load(Ordering::Relaxed), observer_count * rejected);
-    observed.store(0, Ordering::Relaxed);
+    assert_eq!(observed.load_relaxed(), observer_count * rejected);
+    observed.store_relaxed(0);
     let mut samples = Vec::with_capacity(SAMPLES);
     for (batch, request_batch) in requests.iter_mut().enumerate() {
-        observed.store(0, Ordering::Relaxed);
+        observed.store_relaxed(0);
         let started = Instant::now();
         for request in std::mem::take(request_batch) {
             let receipt = block_on(bus.publish(black_box(request))).expect("publish succeeds");
             let _ = black_box(receipt.admission_outcome());
         }
         let elapsed = started.elapsed().as_nanos();
-        assert_eq!(observed.load(Ordering::Relaxed), observer_count * rejected * ITERATIONS);
+        assert_eq!(observed.load_relaxed(), observer_count * rejected * ITERATIONS);
         if batch >= WARMUPS {
             samples.push(elapsed);
         }

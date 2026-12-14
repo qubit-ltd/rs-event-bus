@@ -9,8 +9,7 @@
 
 use std::hint::black_box;
 use std::sync::Arc;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::time::Duration;
 use std::time::Instant;
 
@@ -40,10 +39,10 @@ const ITERATIONS: usize = 500;
 
 fn wait_for(count: &AtomicUsize, expected: usize) {
     let deadline = Instant::now() + Duration::from_secs(10);
-    while count.load(Ordering::Acquire) < expected && Instant::now() < deadline {
+    while count.load() < expected && Instant::now() < deadline {
         std::thread::yield_now();
     }
-    assert_eq!(count.load(Ordering::Acquire), expected, "delivery benchmark stalled");
+    assert_eq!(count.load(), expected, "delivery benchmark stalled");
 }
 
 fn sample_sync(layer_count: usize) -> u128 {
@@ -59,7 +58,7 @@ fn sample_sync(layer_count: usize) -> u128 {
         .subscribe(
             SubscribeRequest::new("middleware-bench-sync", Topic::<u32>::new("test.topic").unwrap()).unwrap(),
             move |_: Delivery<u32>| {
-                handled_by_handler.fetch_add(1, Ordering::AcqRel);
+                handled_by_handler.fetch_add(1);
             },
         )
         .unwrap();
@@ -105,7 +104,7 @@ fn sample_async(layer_count: usize) -> u128 {
         manual_async::block_on(subscription.run(move |_| {
             let handled = handled_by_handler.clone();
             async move {
-                handled.fetch_add(1, Ordering::AcqRel);
+                handled.fetch_add(1);
                 Ok(())
             }
         }))

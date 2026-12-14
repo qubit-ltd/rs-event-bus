@@ -11,8 +11,7 @@ use std::hint::black_box;
 use std::io::Error;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::time::Duration;
 use std::time::Instant;
 
@@ -83,7 +82,7 @@ impl EventCodec<Vec<u8>> for BenchCodec {
     /// # Errors
     /// This implementation does not fail while encoding.
     fn encode(&self, value: &Vec<u8>) -> Result<Arc<[u8]>, CodecError> {
-        self.calls.fetch_add(1, Ordering::Relaxed);
+        self.calls.relaxed().fetch_add(1);
         Ok(Arc::from(value.as_slice()))
     }
 
@@ -129,7 +128,7 @@ impl EventBusSpi for BenchSpi {
     /// # Errors
     /// Returns a retryable synthetic error while failures remain.
     fn publish(&self, message: OutboundMessage) -> Result<PublishAcknowledgement, SpiError> {
-        self.attempts.fetch_add(1, Ordering::Relaxed);
+        self.attempts.relaxed().fetch_add(1);
         if let TransportPayload::Encoded(payload) = message.payload() {
             self.byte_addresses
                 .lock()
@@ -138,7 +137,7 @@ impl EventBusSpi for BenchSpi {
         }
         if self
             .failures_left
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |left| left.checked_sub(1))
+            .try_fetch_update(|left| left.checked_sub(1))
             .is_ok()
         {
             return Err(SpiError::Publish {
@@ -259,8 +258,8 @@ fn sample(bytes: usize, failures: usize) -> (u128, usize, usize, bool) {
     let elapsed = start.elapsed().as_nanos();
     let _ = result.unwrap();
     let addresses = provider.byte_addresses.lock().unwrap();
-    let attempts = provider.attempts.load(Ordering::Acquire);
-    let encodes = codec_calls.load(Ordering::Acquire);
+    let attempts = provider.attempts.load();
+    let encodes = codec_calls.load();
     assert_eq!(attempts, failures + 1);
     assert_eq!(encodes, 1);
     assert!(!addresses.is_empty());
