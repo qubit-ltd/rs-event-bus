@@ -157,7 +157,7 @@ let orders = OrderService::new(bus.clone());
 
 应用可以用 `EventBus::local(LocalEventBusConfig::default())` 创建总线，在启动时调用前述两个订阅函数并持有返回的句柄；订单事务提交后调用 `publish_order_created`。回执只报告 provider 接纳情况，不代表审计和客户视图已写入；事务提交后、发布前进程退出也不会自动补发。整体停机时的有界处理顺序见[生命周期指南](doc/user_guide.zh_CN.md#生命周期等待与停机)；接纳结果和投递策略见[用户手册](doc/user_guide.zh_CN.md)。
 
-停机时先关闭业务入口和事件来源，再保留订阅句柄并直接驱动有界总线停机。不要在 deadline 之前调用同步 `Subscription::cancel()`：它可能一直等到正在运行的 handler 返回；local receiver 关闭时还会丢弃队列中尚未接收的消息。Graceful 会处理 facade 已接管的工作，但不保证 provider 队列一定在期限内排空。丢弃同步句柄不会取消订阅。异步总线应在后台任务中驱动 `AsyncSubscription::run()`，然后直接驱动有界总线停机；停机会接管保留的 session。如果总线仍在运行，且应用需要单独观察 provider receiver 的关闭错误，可在应用 deadline 内等待 `close()`。若总线停机已经开始，`close()` 会返回 `LifecycleError::Closed`；应继续驱动 shutdown 并获取其结果。异步句柄被丢弃时会请求处置，但无法返回异步 provider 的关闭错误。需要单独观察该错误时，按[生命周期指南](doc/user_guide.zh_CN.md#生命周期等待与停机)在期限内等待 `close()`。
+停机时先关闭业务入口和事件来源，再保留订阅句柄并直接驱动有界总线停机。不要在 deadline 之前调用同步 `Subscription::cancel()`：它可能一直等到正在运行的 handler 返回；local receiver 关闭时还会丢弃队列中尚未接收的消息。Graceful 会处理 facade 已接管的工作，但不保证 provider 队列一定在期限内排空。丢弃同步句柄不会取消订阅。异步总线应在后台任务中驱动 `AsyncSubscription::run()`，然后直接驱动有界总线停机；停机会接管保留的 session。保留句柄时丢弃 `run()` future 会暂停 session，之后可以恢复运行。丢弃句柄会同步处置 control 并将其从停机跟踪中移除，不会等待 provider receiver close。总线仍在运行且应用需要观察 provider 关闭错误时，可在应用期限内等待 `close()`。若停机已经开始，`close()` 会返回 `LifecycleError::Closed`；应继续驱动 shutdown 并获取其结果。详见[生命周期指南](doc/user_guide.zh_CN.md#生命周期等待与停机)。
 
 ## 能力与边界
 
@@ -206,17 +206,17 @@ python -m pip install -r scripts/requirements-doc-check.txt
 
 ```bash
 # 使用默认 feature 集运行测试
-cargo test
+cargo +1.100.1 test --locked
 
 # 使用项目声明的全部 feature 运行测试
-cargo test --all-features
+cargo +1.100.1 test --locked --all-features
 
 # 运行项目 CI 检查
 ./.infra/bin/ci-check.sh
 
 # 仅运行文档检查，要求已准备好环境
 package_list=$(mktemp)
-cargo package --list --locked --allow-dirty > "$package_list"
+cargo +1.100.1 package --list --locked --allow-dirty > "$package_list"
 ./scripts/run-documentation-checks.sh contract "$package_list"
 rm -f "$package_list"
 ./scripts/run-documentation-checks.sh examples
@@ -225,7 +225,7 @@ rm -f "$package_list"
 ./.infra/bin/coverage.sh
 ```
 
-`./.infra/bin/ci-check.sh` 要求 Python 3.11 或更新版本。这个要求与旧版 Redis/task 兼容性命令支持 Python 3.10 是两回事；给旧命令添加 `--execution-services-root` 后，也需要 Python 3.11 或更新版本。
+`./.infra/bin/ci-check.sh` 要求 Python 3.11 或更新版本。
 
 ## 许可证
 
