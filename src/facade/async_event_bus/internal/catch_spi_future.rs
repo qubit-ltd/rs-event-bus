@@ -223,7 +223,7 @@ mod tests {
 
     struct DropPanicFuture {
         result: Option<Result<(), SpiError>>,
-        drops: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+        drops: std::sync::Arc<qubit_atomic::atomic::primitive::AtomicUsize>,
     }
 
     impl Future for DropPanicFuture {
@@ -236,15 +236,14 @@ mod tests {
 
     impl Drop for DropPanicFuture {
         fn drop(&mut self) {
-            self.drops.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.drops.seq_cst().fetch_add(1);
             panic!("cleanup future drop panic");
         }
     }
 
     #[test]
     fn test_cleanup_future_drop_panic_is_classified_and_spi_error_wins() {
-        use std::sync::atomic::AtomicUsize;
-        use std::sync::atomic::Ordering;
+        use qubit_atomic::atomic::primitive::AtomicUsize;
 
         let provider_id = ProviderId::new("cleanup-drop-test").expect("provider ID");
         let drops = std::sync::Arc::new(AtomicUsize::new(0));
@@ -266,7 +265,7 @@ mod tests {
                 ..
             })
         ));
-        assert_eq!(drops.load(Ordering::SeqCst), 1);
+        assert_eq!(drops.load_seq_cst(), 1);
 
         let original = SpiError::Operation {
             provider_id: "cleanup-drop-test".into(),
@@ -294,11 +293,11 @@ mod tests {
                 ..
             })
         ));
-        assert_eq!(drops.load(Ordering::SeqCst), 2);
+        assert_eq!(drops.load_seq_cst(), 2);
     }
 
     struct ReadyReceiveDropPanic {
-        drops: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+        drops: std::sync::Arc<qubit_atomic::atomic::primitive::AtomicUsize>,
     }
 
     impl Future for ReadyReceiveDropPanic {
@@ -311,16 +310,15 @@ mod tests {
 
     impl Drop for ReadyReceiveDropPanic {
         fn drop(&mut self) {
-            self.drops.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.drops.seq_cst().fetch_add(1);
             panic!("receive future cleanup panic");
         }
     }
 
     #[test]
     fn test_receive_future_is_guarded_before_poll_and_preserves_ready_outcome() {
+        use qubit_atomic::atomic::primitive::AtomicUsize;
         use std::sync::Arc;
-        use std::sync::atomic::AtomicUsize;
-        use std::sync::atomic::Ordering;
 
         let provider_id = ProviderId::new("receive-drop-test").expect("provider ID");
         let drops = Arc::new(AtomicUsize::new(0));
@@ -332,7 +330,7 @@ mod tests {
         );
         let result = futures_lite_block_on(wrapped).expect("secondary destructor panic is isolated");
         assert!(matches!(result, ReceiveOutcome::Closed));
-        assert_eq!(drops.load(Ordering::SeqCst), 1);
+        assert_eq!(drops.load_seq_cst(), 1);
 
         let cancelled_drops = Arc::new(AtomicUsize::new(0));
         let wrapped = catch_spi_future_preserving_result(
@@ -343,14 +341,13 @@ mod tests {
         );
         let cancellation = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(wrapped)));
         assert!(cancellation.is_ok(), "cancellation cleanup panic must not escape Drop");
-        assert_eq!(cancelled_drops.load(Ordering::SeqCst), 1);
+        assert_eq!(cancelled_drops.load_seq_cst(), 1);
     }
 
     #[test]
     fn test_preserving_future_keeps_ready_spi_error_over_drop_panic() {
+        use qubit_atomic::atomic::primitive::AtomicUsize;
         use std::sync::Arc;
-        use std::sync::atomic::AtomicUsize;
-        use std::sync::atomic::Ordering;
 
         let provider_id = ProviderId::new("subscribe-drop-test").expect("provider ID");
         let drops = Arc::new(AtomicUsize::new(0));
@@ -385,10 +382,10 @@ mod tests {
             result.source().expect("provider source").to_string(),
             "original subscribe failure"
         );
-        assert_eq!(drops.load(Ordering::SeqCst), 1);
+        assert_eq!(drops.load_seq_cst(), 1);
     }
 
-    struct PendingReceiveDropPanic(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+    struct PendingReceiveDropPanic(std::sync::Arc<qubit_atomic::atomic::primitive::AtomicUsize>);
 
     impl Future for PendingReceiveDropPanic {
         type Output = Result<ReceiveOutcome, SpiError>;
@@ -400,16 +397,15 @@ mod tests {
 
     impl Drop for PendingReceiveDropPanic {
         fn drop(&mut self) {
-            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.0.seq_cst().fetch_add(1);
             panic!("pending receive future cleanup panic");
         }
     }
 
     #[test]
     fn test_cleanup_future_is_guarded_before_first_poll() {
+        use qubit_atomic::atomic::primitive::AtomicUsize;
         use std::sync::Arc;
-        use std::sync::atomic::AtomicUsize;
-        use std::sync::atomic::Ordering;
 
         let provider_id = ProviderId::new("cleanup-first-poll-test").expect("provider ID");
         let drops = Arc::new(AtomicUsize::new(0));
@@ -424,7 +420,7 @@ mod tests {
         );
         let cancellation = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(wrapped)));
         assert!(cancellation.is_ok(), "unpolled cleanup future drop must be protected");
-        assert_eq!(drops.load(Ordering::SeqCst), 1);
+        assert_eq!(drops.load_seq_cst(), 1);
     }
 
     fn futures_lite_block_on<F: Future>(future: F) -> F::Output {

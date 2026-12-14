@@ -507,13 +507,12 @@ fn dispose_previous_settlement_error(error: Option<Arc<SpiError>>) {
 
 #[cfg(test)]
 mod tests {
+    use qubit_atomic::atomic::primitive::AtomicBool;
+    use qubit_atomic::atomic::primitive::AtomicUsize;
     use std::future::Future;
     use std::io::Error;
     use std::pin::Pin;
     use std::sync::Mutex;
-    use std::sync::atomic::AtomicBool;
-    use std::sync::atomic::AtomicUsize;
-    use std::sync::atomic::Ordering;
     use std::task::Context;
     use std::task::Poll;
     use std::task::Waker;
@@ -591,7 +590,7 @@ mod tests {
         }
 
         fn arm(&self) {
-            self.armed.store(true, Ordering::SeqCst);
+            self.armed.store_seq_cst(true);
         }
     }
 
@@ -601,8 +600,8 @@ mod tests {
         }
 
         fn now(&self) -> MonotonicInstant {
-            self.samples.fetch_add(1, Ordering::SeqCst);
-            if self.armed.swap(false, Ordering::SeqCst) {
+            self.samples.seq_cst().fetch_add(1);
+            if self.armed.seq_cst().swap(false) {
                 match self.fault {
                     InjectedClockFault::ForeignDomain => self.foreign.now(),
                     InjectedClockFault::EarlierInstant => self.earlier,
@@ -772,7 +771,7 @@ mod tests {
         let handler_calls = std::sync::Arc::new(AtomicUsize::new(0));
         let observed_calls = handler_calls.clone();
         let mut run = Box::pin(subscription.run(move |_| {
-            observed_calls.fetch_add(1, Ordering::SeqCst);
+            observed_calls.seq_cst().fetch_add(1);
             async { Ok(()) }
         }));
         let waker = Waker::noop();
@@ -784,24 +783,24 @@ mod tests {
             }
         }
         assert_eq!(state.lock().expect("provider state").settle_calls, 1);
-        assert_eq!(handler_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(handler_calls.load_seq_cst(), 1);
         drop(run);
 
         let stopped_diagnostics = std::sync::Arc::new(AtomicUsize::new(0));
         let observed_stops = stopped_diagnostics.clone();
         let _observer = bus.observe_diagnostics(move |diagnostic| {
             if matches!(diagnostic, Diagnostic::SettlementStopped { .. }) {
-                observed_stops.fetch_add(1, Ordering::SeqCst);
+                observed_stops.seq_cst().fetch_add(1);
             }
         });
         let mut lease = block_on(subscription.control.lease()).expect("retained session lease");
         timer.arm();
-        timer.samples.store(0, Ordering::SeqCst);
+        timer.samples.store_seq_cst(0);
         let session = lease.session.as_mut().expect("leased session");
         let progressed = block_on(session.settle_ready());
 
         assert_eq!(
-            timer.samples.load(Ordering::SeqCst),
+            timer.samples.load_seq_cst(),
             2,
             "one-shot error must hit filter sampling, then recovery sampling"
         );
@@ -810,8 +809,8 @@ mod tests {
             1,
             "no provider retry before due"
         );
-        assert_eq!(handler_calls.load(Ordering::SeqCst), 1, "completed handler is retained");
-        assert_eq!(stopped_diagnostics.load(Ordering::SeqCst), 1);
+        assert_eq!(handler_calls.load_seq_cst(), 1, "completed handler is retained");
+        assert_eq!(stopped_diagnostics.load_seq_cst(), 1);
         assert!(progressed, "the filter error must be retained and published terminally");
         let Some(reason) = session.signals.terminal_failure() else {
             panic!("the original one-shot clock error must become the first stop cause");

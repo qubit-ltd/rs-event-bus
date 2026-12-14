@@ -365,11 +365,10 @@ impl<T: 'static> Drop for AsyncSubscription<T> {
 
 #[cfg(test)]
 mod session_lease_registration_tests {
+    use qubit_atomic::atomic::primitive::AtomicUsize;
     use std::future::Future;
     use std::pin::Pin;
     use std::sync::Arc;
-    use std::sync::atomic::AtomicUsize;
-    use std::sync::atomic::Ordering;
     use std::task::Context;
     use std::task::Poll;
     use std::task::RawWaker;
@@ -391,7 +390,7 @@ mod session_lease_registration_tests {
     unsafe fn clone_counted(data: *const ()) -> RawWaker {
         // SAFETY: Every raw pointer in this vtable owns an Arc<WakerCounts>.
         let counts = unsafe { &*data.cast::<WakerCounts>() };
-        counts.clones.fetch_add(1, Ordering::Relaxed);
+        counts.clones.relaxed().fetch_add(1);
         // SAFETY: The returned RawWaker takes ownership of this incremented Arc.
         unsafe { Arc::<WakerCounts>::increment_strong_count(data.cast()) };
         RawWaker::new(data, &COUNTED_VTABLE)
@@ -407,7 +406,7 @@ mod session_lease_registration_tests {
     unsafe fn drop_counted(data: *const ()) {
         // SAFETY: drop consumes its owned Arc reference.
         let counts = unsafe { Arc::<WakerCounts>::from_raw(data.cast()) };
-        counts.drops.fetch_add(1, Ordering::Relaxed);
+        counts.drops.relaxed().fetch_add(1);
     }
 
     static COUNTED_VTABLE: RawWakerVTable =
@@ -438,8 +437,8 @@ mod session_lease_registration_tests {
             }
         };
 
-        assert_eq!(1, counts.clones.load(Ordering::Relaxed));
-        assert_eq!(1, counts.drops.load(Ordering::Relaxed));
+        assert_eq!(1, counts.clones.load_relaxed());
+        assert_eq!(1, counts.drops.load_relaxed());
         drop(lease);
         let mut subscription = subscription;
         block_on(subscription.close()).expect("close session");

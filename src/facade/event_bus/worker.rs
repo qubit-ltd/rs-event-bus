@@ -16,7 +16,6 @@ use std::panic::catch_unwind;
 use std::panic::resume_unwind;
 use std::sync::Arc;
 use std::sync::PoisonError;
-use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 use std::thread::park_timeout;
 use std::time::Duration;
@@ -1477,7 +1476,7 @@ fn stop_settlement_with_failure(
 /// - `subscription_id`: active owner whose counters receive the same increment.
 pub(in crate::facade) fn count_abandoned(inner: &EventBusInner, subscription_id: Id) {
     if inner.capabilities.durability() == crate::spi::DurabilityCapability::Ephemeral {
-        inner.abandoned_deliveries.fetch_add(1, Ordering::AcqRel);
+        inner.abandoned_deliveries.fetch_add(1);
         let control = {
             let subscriptions = inner.subscriptions.lock().unwrap_or_else(PoisonError::into_inner);
             subscriptions.get(&subscription_id).cloned()
@@ -1533,9 +1532,8 @@ fn canceled_intent(
 
 #[cfg(test)]
 mod final_cleanup_tests {
+    use qubit_atomic::atomic::primitive::AtomicUsize;
     use std::sync::Arc;
-    use std::sync::atomic::AtomicUsize;
-    use std::sync::atomic::Ordering;
 
     use super::release_resource;
     use crate::internal::panic_payload::dispose_panic_payload;
@@ -1547,7 +1545,7 @@ mod final_cleanup_tests {
 
     impl Drop for PanickingResource {
         fn drop(&mut self) {
-            self.drops.fetch_add(1, Ordering::SeqCst);
+            self.drops.seq_cst().fetch_add(1);
             panic!("{}", self.message);
         }
     }
@@ -1571,7 +1569,7 @@ mod final_cleanup_tests {
             &mut first,
         );
 
-        assert_eq!(drops.load(Ordering::SeqCst), 2);
+        assert_eq!(drops.load_seq_cst(), 2);
         let payload = first.expect("first cleanup panic is retained");
         assert_eq!(
             payload.downcast_ref::<String>().map(String::as_str),

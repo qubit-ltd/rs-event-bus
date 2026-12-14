@@ -8,7 +8,6 @@
 //! Drop-based reservation of one subscription worker slot.
 
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 
 use super::subscription_worker_budget::SubscriptionWorkerBudget;
 
@@ -22,6 +21,6 @@ pub(in crate::facade) struct SubscriptionWorkerPermit(
 impl Drop for SubscriptionWorkerPermit {
     /// Releases the reserved worker slot.
     fn drop(&mut self) {
-        self.0.active.fetch_sub(1, Ordering::AcqRel);
+        self.0.active.fetch_sub(1);
     }
 }

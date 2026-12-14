@@ -7,14 +7,13 @@
 // =============================================================================
 //! Shared ownership for synchronous and asynchronous diagnostic observers.
 
+use qubit_atomic::atomic::primitive::AtomicBool;
 use std::panic::AssertUnwindSafe;
 use std::panic::catch_unwind;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::PoisonError;
 use std::sync::Weak;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::Ordering;
 
 use crate::internal::panic_payload::dispose_panic_payload;
 use crate::pipeline::DiagnosticObserver;
@@ -67,7 +66,7 @@ impl ObserverEntry {
     fn active_callbacks(entries: Vec<Arc<Self>>) -> Vec<Arc<DiagnosticObserver>> {
         let mut callbacks = Vec::new();
         for entry in entries {
-            if entry.active.load(Ordering::Acquire) {
+            if entry.active.load() {
                 callbacks.push(entry.callback.clone());
                 drop(entry);
             } else if let Err(payload) = catch_unwind(AssertUnwindSafe(|| drop(entry))) {
@@ -80,13 +79,12 @@ impl ObserverEntry {
 
 #[cfg(test)]
 mod tests {
+    use qubit_atomic::atomic::primitive::AtomicUsize;
     use std::future::Future;
     use std::pin::pin;
     use std::sync::Arc;
     use std::sync::Mutex;
     use std::sync::Weak;
-    use std::sync::atomic::AtomicUsize;
-    use std::sync::atomic::Ordering;
     use std::sync::mpsc;
     use std::task::Context;
     use std::task::Poll;
@@ -114,7 +112,7 @@ mod tests {
     impl Drop for ReentrantPanicDrop {
         fn drop(&mut self) {
             (self.register)();
-            self.drops.fetch_add(1, Ordering::SeqCst);
+            self.drops.seq_cst().fetch_add(1);
             panic!("capture destructor panic");
         }
     }
@@ -136,7 +134,7 @@ mod tests {
         let probe = ReentrantDrop {
             register: Box::new(move || {
                 register_again();
-                drop_registered.fetch_add(1, Ordering::SeqCst);
+                drop_registered.seq_cst().fetch_add(1);
             }),
         };
         let callback_calls_clone = callback_calls.clone();
@@ -145,13 +143,9 @@ mod tests {
         drop(handle);
         let callbacks = ObserverEntry::active_callbacks(entries);
         assert!(callbacks.is_empty(), "inactive observer must be excluded");
+        assert_eq!(callback_calls.load_seq_cst(), 0, "excluded callback must not run");
         assert_eq!(
-            callback_calls.load(Ordering::SeqCst),
-            0,
-            "excluded callback must not run"
-        );
-        assert_eq!(
-            registered.load(Ordering::SeqCst),
+            registered.load_seq_cst(),
             1,
             "callback capture must drop outside registry lock"
         );
@@ -166,7 +160,7 @@ mod tests {
             |probe, callback_calls| {
                 bus.observe_diagnostics(move |_| {
                     let _probe = &probe;
-                    callback_calls.fetch_add(1, Ordering::SeqCst);
+                    callback_calls.seq_cst().fetch_add(1);
                 })
             },
             move || {
@@ -185,7 +179,7 @@ mod tests {
             |probe, callback_calls| {
                 bus.observe_diagnostics(move |_| {
                     let _probe = &probe;
-                    callback_calls.fetch_add(1, Ordering::SeqCst);
+                    callback_calls.seq_cst().fetch_add(1);
                 })
             },
             move || {
@@ -244,7 +238,7 @@ mod tests {
             callback(&diagnostic);
         }
 
-        assert_eq!(drops.load(Ordering::SeqCst), 1);
+        assert_eq!(drops.load_seq_cst(), 1);
         assert_eq!(*calls.lock().unwrap(), ["first", "second"]);
         drop((first, second));
         let _ = bus.shutdown(ShutdownMode::Immediate).expect("sync shutdown");

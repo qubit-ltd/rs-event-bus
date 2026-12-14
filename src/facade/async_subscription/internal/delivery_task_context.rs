@@ -7,6 +7,7 @@
 // =============================================================================
 //! Handler and retry processing state, separate from the receiver owner.
 
+use qubit_atomic::atomic::primitive::AtomicBool;
 use std::future::Future;
 use std::future::pending as pending_future;
 use std::future::poll_fn;
@@ -15,8 +16,6 @@ use std::panic::AssertUnwindSafe;
 use std::panic::catch_unwind;
 use std::panic::resume_unwind;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::Ordering;
 use std::task::Poll;
 
 use qubit_id::Id;
@@ -154,7 +153,7 @@ impl<T: Send + Sync + 'static> DeliveryTaskContext<T> {
         let cancellation = self.options.retry_cancellation_token().cloned();
         let handler: SharedAsyncCallback<T> = share_async_callback(move |delivery| {
             if cancellation.as_ref().is_some_and(|token| token.is_cancelled()) || !signals.admit_handler() {
-                rejected.store(true, Ordering::Release);
+                rejected.store(true);
                 // The owner observes denial in this same poll and drops the chain.
                 // No synthetic success or failure reaches middleware or failure policy.
                 return Box::pin(pending_future());
@@ -171,7 +170,7 @@ impl<T: Send + Sync + 'static> DeliveryTaskContext<T> {
         let mut attempts = Box::pin(BusContextFuture::new(bus_key, attempts));
         let outcome = poll_fn(|cx| {
             let polled = attempts.as_mut().poll(cx);
-            if denied.load(Ordering::Acquire) {
+            if denied.load() {
                 Poll::Ready(None)
             } else {
                 polled.map(Some)

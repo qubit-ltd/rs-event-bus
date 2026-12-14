@@ -7,9 +7,8 @@
 // =============================================================================
 //! Atomic limit on concurrent synchronous subscription coordinator threads.
 
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::sync::Arc;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 
 use super::subscription_worker_permit::SubscriptionWorkerPermit;
 
@@ -29,18 +28,7 @@ impl SubscriptionWorkerBudget {
     /// otherwise `None`. The reservation is atomic, so concurrent callers
     /// cannot reserve more slots than the limit.
     pub(in crate::facade) fn try_reserve(self: &Arc<Self>) -> Option<SubscriptionWorkerPermit> {
-        let mut active = self.active.load(Ordering::Acquire);
-        loop {
-            if active >= self.limit {
-                return None;
-            }
-            match self
-                .active
-                .compare_exchange_weak(active, active + 1, Ordering::AcqRel, Ordering::Acquire)
-            {
-                Ok(_) => return Some(SubscriptionWorkerPermit(self.clone())),
-                Err(observed) => active = observed,
-            }
-        }
+        self.active.try_fetch_inc_up_to(self.limit).ok()?;
+        Some(SubscriptionWorkerPermit(self.clone()))
     }
 }

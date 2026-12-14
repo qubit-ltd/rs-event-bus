@@ -7,6 +7,7 @@
 // =============================================================================
 //! Shared provider, lifecycle, observer, and worker state for facade clones.
 
+use qubit_atomic::atomic::primitive::AtomicU64;
 use std::collections::HashMap;
 use std::io::Error;
 use std::panic::AssertUnwindSafe;
@@ -15,8 +16,6 @@ use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::PoisonError;
 use std::sync::Weak;
-use std::sync::atomic::AtomicU64;
-use std::sync::atomic::Ordering;
 
 use qubit_clock::MonotonicClock;
 use qubit_clock::TimeError;
@@ -342,7 +341,7 @@ impl EventBusInner {
         let outcome = catch_spi_call(self.provider_id.as_str(), "shutdown", None, || self.spi.shutdown(mode))??;
         self.shutdown_gate.lock().unwrap_or_else(PoisonError::into_inner).report = Some(ShutdownReport::new(
             outcome,
-            self.abandoned_deliveries.load(Ordering::Acquire),
+            self.abandoned_deliveries.load(),
             self.capabilities.durability() == DurabilityCapability::Ephemeral || outcome == ShutdownOutcome::TimedOut,
         ));
         Ok(outcome)

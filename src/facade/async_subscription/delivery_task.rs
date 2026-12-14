@@ -7,13 +7,12 @@
 // =============================================================================
 //! Delivery attempt execution and terminal failure handling.
 
+use qubit_atomic::atomic::primitive::AtomicU32;
 use std::panic::AssertUnwindSafe;
 use std::panic::catch_unwind;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::PoisonError;
-use std::sync::atomic::AtomicU32;
-use std::sync::atomic::Ordering;
 
 use qubit_retry::AsyncRetry;
 use qubit_retry::AttemptFailure;
@@ -154,7 +153,7 @@ pub(in crate::facade) async fn run_with_retry<T: Send + Sync + 'static>(
         let inner = inner.clone();
         let global_interceptors = global_interceptors.clone();
         Box::pin(async move {
-            let attempt = attempts.fetch_add(1, Ordering::AcqRel) + 1;
+            let attempt = attempts.fetch_add(1) + 1;
             match run_one_attempt(&options, delivery.clone(), handler, attempt, &global_interceptors).await {
                 DeliveryOutcome::Success => Ok(()),
                 DeliveryOutcome::Failure(error) => {
@@ -170,9 +169,9 @@ pub(in crate::facade) async fn run_with_retry<T: Send + Sync + 'static>(
         })
     };
     match retry.run(operation).await {
-        Ok(_) => Ok(attempts.load(Ordering::Acquire)),
+        Ok(_) => Ok(attempts.load()),
         Err(error) => {
-            let count = attempts.load(Ordering::Acquire);
+            let count = attempts.load();
             let requested = directive
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)

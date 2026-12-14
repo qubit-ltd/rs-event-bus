@@ -14,7 +14,6 @@ use std::panic::resume_unwind;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::PoisonError;
-use std::sync::atomic::Ordering;
 use std::thread;
 
 use qubit_id::Id;
@@ -341,7 +340,7 @@ impl EventBus {
     fn next_subscription_id(&self) -> Result<Id, SubscribeError> {
         self.inner
             .next_subscription_id
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |current| current.checked_add(1))
+            .try_fetch_inc()
             .map(Id::new)
             .map_err(|_| {
                 SubscribeError::Configuration(ConfigurationError::InvalidField {

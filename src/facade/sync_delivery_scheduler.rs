@@ -9,16 +9,14 @@
 
 mod internal;
 
+#[cfg(test)]
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::collections::HashMap;
 use std::collections::HashSet;
 use std::io;
 use std::sync::Arc;
 use std::sync::Condvar;
 use std::sync::Mutex;
-#[cfg(test)]
-use std::sync::atomic::AtomicUsize;
-#[cfg(test)]
-use std::sync::atomic::Ordering;
 use std::thread;
 use std::thread::JoinHandle;
 use std::thread::Thread;
@@ -94,7 +92,7 @@ impl SyncDeliveryScheduler {
         for index in 0..self.config.max_running_handlers().get() {
             let scheduler = self.clone();
             #[cfg(test)]
-            let result = if self.fail_spawn_at.load(Ordering::Acquire) == index {
+            let result = if self.fail_spawn_at.load() == index {
                 Err(io::Error::other("synthetic scheduler worker spawn failure"))
             } else {
                 thread::Builder::new()
@@ -133,7 +131,7 @@ impl SyncDeliveryScheduler {
     /// - `index`: zero-based worker index whose test-only spawn must fail.
     #[cfg(test)]
     pub(super) fn fail_spawn_at(&self, index: usize) {
-        self.fail_spawn_at.store(index, Ordering::Release);
+        self.fail_spawn_at.store(index);
     }
 
     /// Registers one identity before starting its receiver owner; false means

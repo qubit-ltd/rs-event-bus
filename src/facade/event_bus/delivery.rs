@@ -9,6 +9,7 @@
 
 #![allow(clippy::too_many_arguments)]
 
+use qubit_atomic::atomic::primitive::AtomicBool;
 use std::io::Error;
 use std::num::NonZeroU32;
 use std::panic::AssertUnwindSafe;
@@ -16,8 +17,6 @@ use std::panic::catch_unwind;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::PoisonError;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::Ordering;
 use std::time::SystemTime;
 
 use qubit_id::Id;
@@ -353,12 +352,12 @@ where
         move |delivery| {
             let result = handler(delivery);
             if result.as_ref().is_err_and(HandlerStartRejected::is_rejection) {
-                handler_rejected.store(true, Ordering::Release);
+                handler_rejected.store(true);
             }
             result
         },
     );
-    if rejected.load(Ordering::Acquire) {
+    if rejected.load() {
         DeliveryOutcome::Failure(DeliveryError::Handler {
             source: Box::new(HandlerStartRejected),
         })

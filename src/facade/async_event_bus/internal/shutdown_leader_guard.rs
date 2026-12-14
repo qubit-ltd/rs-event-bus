@@ -8,7 +8,6 @@
 //! Releases asynchronous facade shutdown leadership when its future is dropped.
 
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 
 use super::AsyncEventBusInner;
 use crate::facade::async_subscription::with_bus_scope;
@@ -23,7 +22,7 @@ pub(in crate::facade::async_event_bus) struct ShutdownLeaderGuard(
 impl Drop for ShutdownLeaderGuard {
     /// Makes shutdown work available to another waiting caller.
     fn drop(&mut self) {
-        self.0.shutdown_active.store(false, Ordering::Release);
+        self.0.shutdown_active.store(false);
         let bus_key = Arc::as_ptr(&self.0) as usize;
         with_bus_scope(bus_key, || self.0.shutdown_signal.notify());
     }

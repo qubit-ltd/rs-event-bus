@@ -7,8 +7,7 @@
 // =============================================================================
 //! Fixed-size counters for publication outcomes.
 
-use std::sync::atomic::AtomicU64;
-use std::sync::atomic::Ordering;
+use qubit_atomic::atomic::primitive::AtomicU64;
 
 use super::PublishMetricsSnapshot;
 use crate::model::PublishAcknowledgement;
@@ -89,21 +88,21 @@ impl PublishMetrics {
     /// instants.
     pub(crate) fn snapshot(&self) -> PublishMetricsSnapshot {
         PublishMetricsSnapshot {
-            attempts: self.attempts.load(Ordering::Relaxed),
-            errors: self.errors.load(Ordering::Relaxed),
-            cancelled: self.cancelled.load(Ordering::Relaxed),
-            dropped: self.dropped.load(Ordering::Relaxed),
-            opaque_accepted: self.opaque_accepted.load(Ordering::Relaxed),
-            zero_destinations: self.zero_destinations.load(Ordering::Relaxed),
-            accepted_destinations: self.accepted_destinations.load(Ordering::Relaxed),
-            filtered_destinations: self.filtered_destinations.load(Ordering::Relaxed),
-            rejected_destinations: self.rejected_destinations.load(Ordering::Relaxed),
+            attempts: self.attempts.load_relaxed(),
+            errors: self.errors.load_relaxed(),
+            cancelled: self.cancelled.load_relaxed(),
+            dropped: self.dropped.load_relaxed(),
+            opaque_accepted: self.opaque_accepted.load_relaxed(),
+            zero_destinations: self.zero_destinations.load_relaxed(),
+            accepted_destinations: self.accepted_destinations.load_relaxed(),
+            filtered_destinations: self.filtered_destinations.load_relaxed(),
+            rejected_destinations: self.rejected_destinations.load_relaxed(),
         }
     }
 
     /// Loads the unconfirmed-send count independently using relaxed ordering.
     pub(crate) fn sent_unconfirmed_count(&self) -> u64 {
-        self.sent_unconfirmed.load(Ordering::Relaxed)
+        self.sent_unconfirmed.load_relaxed()
     }
 
     /// Adds `amount` without wrapping the counter on overflow.
@@ -112,9 +111,7 @@ impl PublishMetrics {
     /// - `counter`: atomic counter to update.
     /// - `amount`: increment to add.
     fn increment(counter: &AtomicU64, amount: u64) {
-        let _ = counter.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
-            Some(value.saturating_add(amount))
-        });
+        counter.relaxed().fetch_saturating_add(amount);
     }
 }
 
@@ -137,9 +134,7 @@ mod tests {
         );
         metrics.record_receipt(&receipt);
         assert_eq!(1, metrics.sent_unconfirmed_count());
-        metrics
-            .sent_unconfirmed
-            .store(u64::MAX, std::sync::atomic::Ordering::Relaxed);
+        metrics.sent_unconfirmed.store_relaxed(u64::MAX);
         metrics.record_receipt(&receipt);
         assert_eq!(u64::MAX, metrics.sent_unconfirmed_count());
         assert_eq!(0, metrics.snapshot().opaque_accepted);
