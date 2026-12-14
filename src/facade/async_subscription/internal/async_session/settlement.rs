@@ -507,8 +507,6 @@ fn dispose_previous_settlement_error(error: Option<Arc<SpiError>>) {
 
 #[cfg(test)]
 mod tests {
-    use qubit_atomic::atomic::primitive::AtomicBool;
-    use qubit_atomic::atomic::primitive::AtomicUsize;
     use std::future::Future;
     use std::io::Error;
     use std::pin::Pin;
@@ -519,6 +517,8 @@ mod tests {
     use std::time::Duration;
     use std::time::SystemTime;
 
+    use qubit_atomic::atomic::primitive::AtomicBool;
+    use qubit_atomic::atomic::primitive::AtomicUsize;
     use qubit_clock::ManualMonotonicClock;
     use qubit_clock::MonotonicClock;
     use qubit_clock::MonotonicInstant;

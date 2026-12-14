@@ -9,8 +9,6 @@
 
 mod support;
 
-use qubit_atomic::atomic::primitive::AtomicBool;
-use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -22,6 +20,8 @@ use std::task::RawWakerVTable;
 use std::task::Waker;
 use std::time::Duration;
 
+use qubit_atomic::atomic::primitive::AtomicBool;
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use qubit_event_bus::AsyncSubscription;
 use qubit_event_bus::DeliveryError;
 use qubit_event_bus::facade::AsyncEventBus;

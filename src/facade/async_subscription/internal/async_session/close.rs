@@ -281,8 +281,6 @@ impl<T: Send + Sync + 'static> AsyncSession<T> {
 
 #[cfg(test)]
 mod tests {
-    use qubit_atomic::atomic::primitive::AtomicBool;
-    use qubit_atomic::atomic::primitive::AtomicUsize;
     use std::future::Future;
     use std::panic::AssertUnwindSafe;
     use std::panic::catch_unwind;
@@ -292,6 +290,9 @@ mod tests {
     use std::task::Context;
     use std::task::Poll;
     use std::task::Waker;
+
+    use qubit_atomic::atomic::primitive::AtomicBool;
+    use qubit_atomic::atomic::primitive::AtomicUsize;
 
     use crate::facade::AsyncEventBus;
     use crate::facade::async_subscription::AsyncHandlerOwner;

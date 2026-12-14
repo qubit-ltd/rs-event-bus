@@ -8,8 +8,6 @@
 //! Regression tests for conservative publication evidence across retries.
 mod support;
 
-use qubit_atomic::atomic::primitive::AtomicBool;
-use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::error::Error;
 use std::io::Error as IoError;
 use std::sync::Arc;
@@ -17,6 +15,8 @@ use std::sync::Mutex;
 use std::sync::mpsc::channel;
 use std::time::Duration;
 
+use qubit_atomic::atomic::primitive::AtomicBool;
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use qubit_clock::ClockDomain;
 use qubit_clock::ManualMonotonicClock;
 use qubit_clock::MonotonicClock;

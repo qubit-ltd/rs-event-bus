@@ -10,8 +10,6 @@
 
 mod support;
 
-use qubit_atomic::atomic::primitive::AtomicBool;
-use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::future::Future;
 use std::future::poll_fn;
 use std::num::NonZeroU32;
@@ -24,6 +22,8 @@ use std::task::Context;
 use std::task::Poll;
 use std::time::Duration;
 
+use qubit_atomic::atomic::primitive::AtomicBool;
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use qubit_clock::ManualMonotonicClock;
 use qubit_clock::MonotonicClock;
 use qubit_event_bus::DeliveryError;

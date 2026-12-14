@@ -7,13 +7,14 @@
 // =============================================================================
 //! Stop, terminal-error and start-gate state shared by a subscription session.
 
-use qubit_atomic::atomic::primitive::AtomicBool;
 use std::error::Error;
 use std::panic::AssertUnwindSafe;
 use std::panic::catch_unwind;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::PoisonError;
+
+use qubit_atomic::atomic::primitive::AtomicBool;
 
 use crate::error::ReceiveError;
 use crate::facade::async_event_bus::AsyncSignal;
@@ -240,10 +241,11 @@ impl SessionSignals {
 
 #[cfg(test)]
 mod tests {
-    use qubit_atomic::atomic::primitive::AtomicUsize;
     use std::error::Error;
     use std::io::Error as IoError;
     use std::sync::Arc;
+
+    use qubit_atomic::atomic::primitive::AtomicUsize;
 
     use super::SessionSignals;
     use crate::error::ReceiveError;

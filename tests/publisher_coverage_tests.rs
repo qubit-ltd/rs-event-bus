@@ -10,7 +10,6 @@
 
 mod support;
 
-use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::any::TypeId;
 use std::error::Error;
 use std::io::Error as IoError;
@@ -21,6 +20,7 @@ use std::thread;
 use std::time::Duration;
 use std::time::SystemTime;
 
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use qubit_event_bus::codec::EventCodec;
 use qubit_event_bus::error::CapabilityError;
 use qubit_event_bus::error::CodecError;

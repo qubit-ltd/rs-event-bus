@@ -9,7 +9,6 @@
 
 mod support;
 
-use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::any::TypeId;
 use std::env;
 use std::fs;
@@ -28,6 +27,7 @@ use std::thread;
 use std::time::Duration;
 use std::time::SystemTime;
 
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use qubit_clock::ManualMonotonicClock;
 use qubit_clock::ManualTimer;
 use qubit_clock::MonotonicClock;

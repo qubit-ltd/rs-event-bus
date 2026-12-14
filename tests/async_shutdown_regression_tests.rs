@@ -8,8 +8,6 @@
 //! Regression tests for asynchronous shutdown mode escalation.
 mod support;
 
-use qubit_atomic::atomic::primitive::AtomicBool;
-use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::future::Future;
 use std::future::pending;
 use std::future::poll_fn;
@@ -27,6 +25,8 @@ use std::task::Wake;
 use std::task::Waker;
 use std::time::Duration;
 
+use qubit_atomic::atomic::primitive::AtomicBool;
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use qubit_clock::ClockDomain;
 use qubit_clock::ManualMonotonicClock;
 use qubit_clock::MonotonicClock;

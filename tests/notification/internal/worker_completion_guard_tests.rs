@@ -7,10 +7,10 @@
 // =============================================================================
 //! Notification worker completion contracts observed through its public API.
 
-use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use qubit_event_bus::EventBus;
 use qubit_event_bus::NotificationPublisher;
 use qubit_event_bus::TryPublishError;

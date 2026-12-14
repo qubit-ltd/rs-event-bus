@@ -9,7 +9,6 @@
 
 mod support;
 
-use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::io::Error;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
@@ -17,6 +16,7 @@ use std::sync::Mutex;
 use std::sync::mpsc;
 use std::time::Duration;
 
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use qubit_event_bus::DeliveryError;
 use qubit_event_bus::EventBus;
 use qubit_event_bus::error::DeliveryAttemptError;

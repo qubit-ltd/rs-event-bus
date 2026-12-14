@@ -9,8 +9,6 @@
 
 mod support;
 
-use qubit_atomic::atomic::primitive::AtomicBool;
-use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::error::Error;
 use std::num::NonZeroUsize;
 use std::panic::AssertUnwindSafe;
@@ -20,6 +18,8 @@ use std::sync::Mutex;
 use std::task::Poll;
 use std::time::Duration;
 
+use qubit_atomic::atomic::primitive::AtomicBool;
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use qubit_clock::ManualMonotonicClock;
 use qubit_clock::MonotonicClock;
 use qubit_clock::MonotonicInstant;

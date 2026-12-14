@@ -66,11 +66,12 @@ impl Drop for ShutdownRegistration<'_> {
 
 #[cfg(test)]
 mod tests {
-    use qubit_atomic::atomic::primitive::AtomicUsize;
     use std::sync::Arc;
     use std::task::Context;
     use std::task::Wake;
     use std::task::Waker;
+
+    use qubit_atomic::atomic::primitive::AtomicUsize;
 
     use super::ShutdownRegistration;
     use crate::facade::shutdown_coordinator::ShutdownCoordinator;

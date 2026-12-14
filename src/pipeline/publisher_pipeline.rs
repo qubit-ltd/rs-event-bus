@@ -10,7 +10,6 @@
 #[path = "publisher/internal/mod.rs"]
 mod internal;
 
-use qubit_atomic::atomic::primitive::AtomicBool;
 use std::any::Any;
 use std::cell::Cell;
 use std::num::NonZeroUsize;
@@ -18,6 +17,7 @@ use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 use std::time::Duration;
 
+use qubit_atomic::atomic::primitive::AtomicBool;
 use qubit_clock::Timer;
 
 use self::internal::PreparedOutbound;

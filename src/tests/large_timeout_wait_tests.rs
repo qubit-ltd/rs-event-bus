@@ -7,7 +7,6 @@
 // =============================================================================
 //! Exact wait-entry synchronization checks for the four large-timeout paths.
 
-use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::any::TypeId;
 use std::future::Future;
 use std::io;
@@ -27,6 +26,7 @@ use std::time::Duration;
 use std::time::Instant;
 use std::time::SystemTime;
 
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use qubit_id::Id;
 use qubit_spi::ServiceProvider;
 

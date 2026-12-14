@@ -198,7 +198,6 @@ impl AsyncEventBus {
 
 #[cfg(test)]
 mod tests {
-    use qubit_atomic::atomic::primitive::AtomicUsize;
     use std::future::Future;
     use std::io::Error as IoError;
     use std::sync::Arc;
@@ -206,6 +205,7 @@ mod tests {
     use std::task::Poll;
     use std::task::Waker;
 
+    use qubit_atomic::atomic::primitive::AtomicUsize;
     use qubit_id::Id;
 
     use crate::AsyncEventBus;

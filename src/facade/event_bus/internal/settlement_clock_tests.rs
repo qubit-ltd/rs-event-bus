@@ -7,8 +7,6 @@
 // =============================================================================
 //! Private clock-wake contract: public clocks do not expose owner notification.
 
-use qubit_atomic::atomic::primitive::AtomicBool;
-use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::error::Error;
 use std::io::Error as IoError;
 use std::num::NonZeroU32;
@@ -22,6 +20,8 @@ use std::thread;
 use std::time::Duration;
 use std::time::Instant;
 
+use qubit_atomic::atomic::primitive::AtomicBool;
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use qubit_clock::ClockDomain;
 use qubit_clock::ManualMonotonicClock;
 use qubit_clock::MonotonicClock;

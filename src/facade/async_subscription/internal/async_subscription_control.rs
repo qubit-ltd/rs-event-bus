@@ -7,7 +7,6 @@
 // =============================================================================
 //! Internal asynchronous subscription state.
 
-use qubit_atomic::atomic::primitive::AtomicU8;
 use std::future::Future;
 use std::future::poll_fn;
 use std::pin::Pin;
@@ -17,6 +16,7 @@ use std::sync::PoisonError;
 use std::sync::Weak;
 use std::task::Poll;
 
+use qubit_atomic::atomic::primitive::AtomicU8;
 use qubit_id::Id;
 
 use super::super::AsyncEventBusInner;

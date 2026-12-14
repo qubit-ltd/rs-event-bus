@@ -7,12 +7,12 @@
 // =============================================================================
 //! Runtime-neutral async deadline and signal waits.
 
-use qubit_atomic::atomic::primitive::AtomicBool;
 use std::future::Future;
 use std::future::poll_fn;
 use std::task::Poll;
 use std::time::Duration;
 
+use qubit_atomic::atomic::primitive::AtomicBool;
 use qubit_clock::Timer;
 use qubit_clock::TimerFuture;
 

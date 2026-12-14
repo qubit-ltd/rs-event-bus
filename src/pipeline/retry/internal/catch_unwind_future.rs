@@ -119,13 +119,14 @@ fn drop_future<F: Future>(future: &mut Option<Pin<Box<F>>>) -> Result<(), Box<dy
 
 #[cfg(test)]
 mod tests {
-    use qubit_atomic::atomic::primitive::AtomicUsize;
     use std::future::Future;
     use std::pin::Pin;
     use std::sync::Arc;
     use std::task::Context;
     use std::task::Poll;
     use std::task::Waker;
+
+    use qubit_atomic::atomic::primitive::AtomicUsize;
 
     use super::CatchUnwindFuture;
     use super::dispose_panic_payload;

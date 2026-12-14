@@ -8,11 +8,12 @@
 
 //! Publish-specific adapters for the `qubit-retry` execution API.
 
-use qubit_atomic::atomic::primitive::AtomicBool;
 use std::cell::Cell;
 use std::convert::identity;
 use std::future::Future;
 use std::sync::Arc;
+
+use qubit_atomic::atomic::primitive::AtomicBool;
 
 // Tracks in-flight provider attempts and conservative admission evidence.
 mod internal;
@@ -377,7 +378,6 @@ fn acknowledges_admission(acknowledgement: &PublishAcknowledgement) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use qubit_atomic::atomic::primitive::AtomicBool;
     use std::cell::Cell;
     use std::future::Future;
     use std::future::pending;
@@ -385,6 +385,8 @@ mod tests {
     use std::task::Context;
     use std::task::Poll;
     use std::task::Waker;
+
+    use qubit_atomic::atomic::primitive::AtomicBool;
 
     use super::acknowledges_admission;
 

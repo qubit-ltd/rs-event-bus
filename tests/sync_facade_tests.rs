@@ -9,8 +9,6 @@
 
 mod support;
 
-use qubit_atomic::atomic::primitive::AtomicBool;
-use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::collections::HashMap;
 use std::collections::VecDeque;
 use std::error::Error;
@@ -29,6 +27,9 @@ use std::thread;
 use std::time::Duration;
 use std::time::Instant;
 use std::time::SystemTime;
+
+use qubit_atomic::atomic::primitive::AtomicBool;
+use qubit_atomic::atomic::primitive::AtomicUsize;
 
 struct PanicPayload;
 impl Drop for PanicPayload {

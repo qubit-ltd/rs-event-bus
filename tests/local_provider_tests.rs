@@ -14,7 +14,6 @@ mod local_provider_tests {
 }
 mod support;
 
-use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::any::TypeId;
 use std::num::NonZeroU32;
 use std::num::NonZeroUsize;
@@ -26,6 +25,7 @@ use std::thread::spawn;
 use std::time::Duration;
 use std::time::SystemTime;
 
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use qubit_event_bus::EventBus;
 use qubit_event_bus::EventBusConfig;
 use qubit_event_bus::EventBusFacadeConfig;

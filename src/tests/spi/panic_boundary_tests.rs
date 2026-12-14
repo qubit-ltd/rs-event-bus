@@ -7,9 +7,10 @@
 // =============================================================================
 //! Crate-internal source-chain contracts for provider panic classification.
 
-use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::error::Error;
 use std::panic::panic_any;
+
+use qubit_atomic::atomic::primitive::AtomicUsize;
 
 use crate::SpiError;
 use crate::model::ProviderId;

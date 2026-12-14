@@ -7,7 +7,6 @@
 // =============================================================================
 //! Regression tests for asynchronous local waiter notification.
 
-use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::any::TypeId;
 use std::future::Future;
 use std::sync::Arc;
@@ -18,6 +17,7 @@ use std::task::Waker;
 use std::time::Duration;
 use std::time::SystemTime;
 
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use qubit_event_bus::local::AsyncLocalEventBusSpi;
 use qubit_event_bus::local::LocalEventBusConfig;
 use qubit_event_bus::model::EventId;

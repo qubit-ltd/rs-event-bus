@@ -11,7 +11,6 @@ use std::any::TypeId;
 use std::future::Future;
 use std::hint::black_box;
 use std::sync::Arc;
-use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::task::Context;
 use std::task::Wake;
 use std::task::Waker;
@@ -19,6 +18,7 @@ use std::time::Duration;
 use std::time::Instant;
 use std::time::SystemTime;
 
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use qubit_event_bus::error::ConfigurationError;
 use qubit_event_bus::local::AsyncLocalEventBusSpi;
 use qubit_event_bus::local::LocalEventBusConfig;

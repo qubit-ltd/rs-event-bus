@@ -7,9 +7,10 @@
 // =============================================================================
 //! Tests the crate-internal provider payload decoding contract.
 
-use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
+
+use qubit_atomic::atomic::primitive::AtomicUsize;
 
 use crate::codec::EventCodec;
 use crate::codec::decode_payload;

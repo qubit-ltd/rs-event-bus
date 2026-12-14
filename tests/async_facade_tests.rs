@@ -9,8 +9,6 @@
 
 mod support;
 
-use qubit_atomic::atomic::primitive::AtomicBool;
-use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::future::Future;
 use std::num::NonZeroU32;
 use std::sync::Arc;
@@ -23,6 +21,8 @@ use std::time::Duration;
 use std::time::Instant;
 use std::time::SystemTime;
 
+use qubit_atomic::atomic::primitive::AtomicBool;
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use qubit_clock::ManualMonotonicClock;
 use qubit_clock::ManualTimer;
 use qubit_clock::MonotonicClock;

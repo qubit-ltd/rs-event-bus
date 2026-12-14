@@ -5,7 +5,6 @@
 //
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
-use qubit_atomic::atomic::primitive::AtomicBool;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::sync::Barrier;
@@ -14,6 +13,7 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
+use qubit_atomic::atomic::primitive::AtomicBool;
 use qubit_event_bus::EventBus;
 use qubit_event_bus::NotificationOutcome;
 use qubit_event_bus::NotificationPublisher;

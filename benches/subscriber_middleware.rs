@@ -9,10 +9,10 @@
 
 use std::hint::black_box;
 use std::sync::Arc;
-use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::time::Duration;
 use std::time::Instant;
 
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use qubit_event_bus::AsyncEventBus;
 use qubit_event_bus::DeliveryError;
 use qubit_event_bus::EventBus;

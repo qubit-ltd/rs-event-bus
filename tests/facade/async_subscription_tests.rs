@@ -8,8 +8,6 @@
 //! Public ordering handoff and reentrant wake contracts after scheduler
 //! migration.
 
-use qubit_atomic::atomic::primitive::AtomicBool;
-use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::future::Future;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
@@ -19,6 +17,8 @@ use std::task::Poll;
 use std::task::Wake;
 use std::task::Waker;
 
+use qubit_atomic::atomic::primitive::AtomicBool;
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use qubit_event_bus::AsyncEventBus;
 use qubit_event_bus::facade::DeliverySchedulingConfig;
 use qubit_event_bus::facade::EventBusFacadeConfig;

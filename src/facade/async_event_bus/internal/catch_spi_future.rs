@@ -317,8 +317,9 @@ mod tests {
 
     #[test]
     fn test_receive_future_is_guarded_before_poll_and_preserves_ready_outcome() {
-        use qubit_atomic::atomic::primitive::AtomicUsize;
         use std::sync::Arc;
+
+        use qubit_atomic::atomic::primitive::AtomicUsize;
 
         let provider_id = ProviderId::new("receive-drop-test").expect("provider ID");
         let drops = Arc::new(AtomicUsize::new(0));
@@ -346,8 +347,9 @@ mod tests {
 
     #[test]
     fn test_preserving_future_keeps_ready_spi_error_over_drop_panic() {
-        use qubit_atomic::atomic::primitive::AtomicUsize;
         use std::sync::Arc;
+
+        use qubit_atomic::atomic::primitive::AtomicUsize;
 
         let provider_id = ProviderId::new("subscribe-drop-test").expect("provider ID");
         let drops = Arc::new(AtomicUsize::new(0));
@@ -404,8 +406,9 @@ mod tests {
 
     #[test]
     fn test_cleanup_future_is_guarded_before_first_poll() {
-        use qubit_atomic::atomic::primitive::AtomicUsize;
         use std::sync::Arc;
+
+        use qubit_atomic::atomic::primitive::AtomicUsize;
 
         let provider_id = ProviderId::new("cleanup-first-poll-test").expect("provider ID");
         let drops = Arc::new(AtomicUsize::new(0));

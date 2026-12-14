@@ -7,12 +7,12 @@
 // =============================================================================
 //! Public facade checks for publisher interceptor ordering and drop behavior.
 
-use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::io::Error;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::sync::Mutex;
 
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use qubit_event_bus::CodecError;
 use qubit_event_bus::EventBus;
 use qubit_event_bus::EventBusConfig;

@@ -82,11 +82,12 @@ impl Default for CloseFailureLedger {
 
 #[cfg(test)]
 mod tests {
-    use qubit_atomic::atomic::primitive::AtomicUsize;
     use std::error::Error;
     use std::fmt;
     use std::io;
     use std::sync::Arc;
+
+    use qubit_atomic::atomic::primitive::AtomicUsize;
 
     use crate::error::SpiError;
     use crate::error::SubscriptionCloseFailure;

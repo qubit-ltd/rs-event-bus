@@ -7,13 +7,13 @@
 // =============================================================================
 //! Delivery attempt execution and terminal failure handling.
 
-use qubit_atomic::atomic::primitive::AtomicU32;
 use std::panic::AssertUnwindSafe;
 use std::panic::catch_unwind;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::PoisonError;
 
+use qubit_atomic::atomic::primitive::AtomicU32;
 use qubit_retry::AsyncRetry;
 use qubit_retry::AttemptFailure;
 use qubit_retry::RetryConfig;

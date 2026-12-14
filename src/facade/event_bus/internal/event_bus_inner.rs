@@ -7,7 +7,6 @@
 // =============================================================================
 //! Shared provider, lifecycle, observer, and worker state for facade clones.
 
-use qubit_atomic::atomic::primitive::AtomicU64;
 use std::collections::HashMap;
 use std::io::Error;
 use std::panic::AssertUnwindSafe;
@@ -17,6 +16,7 @@ use std::sync::Mutex;
 use std::sync::PoisonError;
 use std::sync::Weak;
 
+use qubit_atomic::atomic::primitive::AtomicU64;
 use qubit_clock::MonotonicClock;
 use qubit_clock::TimeError;
 use qubit_id::Id;

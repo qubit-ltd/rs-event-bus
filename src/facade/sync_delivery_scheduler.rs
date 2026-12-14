@@ -9,8 +9,6 @@
 
 mod internal;
 
-#[cfg(test)]
-use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::collections::HashMap;
 use std::collections::HashSet;
 use std::io;
@@ -21,6 +19,8 @@ use std::thread;
 use std::thread::JoinHandle;
 use std::thread::Thread;
 
+#[cfg(test)]
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use qubit_clock::MonotonicClock;
 use qubit_clock::MonotonicInstant;
 use qubit_id::Id;

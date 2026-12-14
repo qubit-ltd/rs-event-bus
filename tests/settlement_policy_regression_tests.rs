@@ -8,13 +8,13 @@
 //! Sync settlement retryability and opaque-token ownership regressions.
 
 mod support;
-use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::sync::mpsc;
 use std::time::Duration;
 use std::time::Instant;
 
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use qubit_event_bus::EventBus;
 use qubit_event_bus::Subscription;
 use qubit_event_bus::facade::DeliverySchedulingConfig;

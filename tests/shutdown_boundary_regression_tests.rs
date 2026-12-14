@@ -7,7 +7,6 @@
 // =============================================================================
 //! Shutdown reentrancy and coordinator diagnostic panic boundaries.
 
-use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::error::Error;
 use std::fmt::Display;
 use std::fmt::Formatter;
@@ -17,6 +16,7 @@ use std::sync::Mutex;
 use std::sync::mpsc;
 use std::time::Duration;
 
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use qubit_event_bus::EventBus;
 use qubit_event_bus::ReceiveError;
 use qubit_event_bus::ShutdownError;

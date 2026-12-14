@@ -7,8 +7,9 @@
 // =============================================================================
 //! One-way acknowledgement state shared across handler clones.
 
-use qubit_atomic::atomic::primitive::AtomicU8;
 use std::sync::Arc;
+
+use qubit_atomic::atomic::primitive::AtomicU8;
 
 use super::AcknowledgementError;
 use super::AcknowledgementState;

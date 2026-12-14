@@ -7,13 +7,14 @@
 // =============================================================================
 //! Shared ownership for synchronous and asynchronous diagnostic observers.
 
-use qubit_atomic::atomic::primitive::AtomicBool;
 use std::panic::AssertUnwindSafe;
 use std::panic::catch_unwind;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::PoisonError;
 use std::sync::Weak;
+
+use qubit_atomic::atomic::primitive::AtomicBool;
 
 use crate::internal::panic_payload::dispose_panic_payload;
 use crate::pipeline::DiagnosticObserver;
@@ -79,7 +80,6 @@ impl ObserverEntry {
 
 #[cfg(test)]
 mod tests {
-    use qubit_atomic::atomic::primitive::AtomicUsize;
     use std::future::Future;
     use std::pin::pin;
     use std::sync::Arc;
@@ -92,6 +92,8 @@ mod tests {
     use std::task::Waker;
     use std::thread;
     use std::time::Duration;
+
+    use qubit_atomic::atomic::primitive::AtomicUsize;
 
     use crate::facade::AsyncEventBus;
     use crate::facade::DiagnosticObserverHandle;

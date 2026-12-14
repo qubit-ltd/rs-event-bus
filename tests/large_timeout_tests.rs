@@ -7,7 +7,6 @@
 // =============================================================================
 //! Process-isolated checks for very large synchronous wait budgets.
 
-use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::any::TypeId;
 use std::io;
 use std::num::NonZeroUsize;
@@ -18,6 +17,8 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 use std::time::SystemTime;
+
+use qubit_atomic::atomic::primitive::AtomicUsize;
 
 mod support;
 

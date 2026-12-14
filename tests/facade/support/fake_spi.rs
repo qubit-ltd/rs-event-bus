@@ -7,8 +7,6 @@
 // =============================================================================
 //! Deterministic sync and async transport fakes for SPI contract tests.
 
-use qubit_atomic::atomic::primitive::AtomicBool;
-use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::any::TypeId;
 use std::collections::HashMap;
 use std::collections::VecDeque;
@@ -28,6 +26,8 @@ use std::time::Duration;
 use std::time::Instant;
 use std::time::SystemTime;
 
+use qubit_atomic::atomic::primitive::AtomicBool;
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use qubit_event_bus::error::SpiError;
 use qubit_event_bus::model::EventId;
 use qubit_event_bus::model::Headers;

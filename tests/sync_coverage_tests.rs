@@ -8,8 +8,6 @@
 //! Additional public-contract coverage for synchronous scheduling and lifecycle
 //! edges.
 
-use qubit_atomic::atomic::primitive::AtomicBool;
-use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
@@ -20,6 +18,8 @@ use std::sync::mpsc::RecvTimeoutError;
 use std::sync::mpsc::SyncSender;
 use std::time::Duration;
 
+use qubit_atomic::atomic::primitive::AtomicBool;
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use qubit_event_bus::codec::CodecRegistry;
 use qubit_event_bus::error::CapabilityError;
 use qubit_event_bus::error::ConfigurationError;

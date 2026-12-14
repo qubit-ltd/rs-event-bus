@@ -9,8 +9,6 @@
 
 mod support;
 
-use qubit_atomic::atomic::primitive::AtomicBool;
-use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::future::Future;
 use std::future::poll_fn;
 use std::num::NonZeroUsize;
@@ -24,6 +22,8 @@ use std::task::Wake;
 use std::task::Waker;
 use std::time::Duration;
 
+use qubit_atomic::atomic::primitive::AtomicBool;
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use qubit_event_bus::AsyncEventBus;
 use qubit_event_bus::AsyncSubscriptionRunState;
 use qubit_event_bus::DeliveryError;

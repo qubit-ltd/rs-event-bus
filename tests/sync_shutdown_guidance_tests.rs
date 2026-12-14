@@ -9,7 +9,6 @@
 
 mod support;
 
-use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::env;
 use std::sync::Arc;
 use std::sync::Mutex;
@@ -17,6 +16,7 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use qubit_event_bus::EventBus;
 use qubit_event_bus::local::LocalEventBusConfig;
 use qubit_event_bus::model::OrderingPolicy;

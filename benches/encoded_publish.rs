@@ -11,10 +11,10 @@ use std::hint::black_box;
 use std::io::Error;
 use std::sync::Arc;
 use std::sync::Mutex;
-use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::time::Duration;
 use std::time::Instant;
 
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use qubit_event_bus::codec::EventCodec;
 use qubit_event_bus::error::CodecError;
 use qubit_event_bus::error::SpiError;
@@ -135,11 +135,7 @@ impl EventBusSpi for BenchSpi {
                 .unwrap()
                 .push(payload.bytes().as_ptr() as usize);
         }
-        if self
-            .failures_left
-            .try_fetch_update(|left| left.checked_sub(1))
-            .is_ok()
-        {
+        if self.failures_left.try_fetch_update(|left| left.checked_sub(1)).is_ok() {
             return Err(SpiError::Publish {
                 provider_id: "bench".into(),
                 resource: None,

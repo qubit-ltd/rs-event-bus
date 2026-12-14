@@ -9,7 +9,6 @@
 
 mod notification;
 
-use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::collections::VecDeque;
 use std::env;
 use std::hint::black_box;
@@ -26,6 +25,7 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use qubit_event_bus::EventBus;
 use qubit_event_bus::NotificationOutcome;
 use qubit_event_bus::NotificationPublisher;

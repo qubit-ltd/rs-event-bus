@@ -7,8 +7,6 @@
 // =============================================================================
 //! Shared asynchronous facade state and its admission and diagnostic methods.
 
-use qubit_atomic::atomic::primitive::AtomicBool;
-use qubit_atomic::atomic::primitive::AtomicU64;
 use std::collections::HashMap;
 use std::panic::AssertUnwindSafe;
 use std::panic::catch_unwind;
@@ -17,6 +15,8 @@ use std::sync::Mutex;
 use std::sync::PoisonError;
 use std::sync::Weak;
 
+use qubit_atomic::atomic::primitive::AtomicBool;
+use qubit_atomic::atomic::primitive::AtomicU64;
 use qubit_clock::Timer;
 use qubit_id::Id;
 
@@ -224,7 +224,6 @@ fn dispose_close_error_value<T>(value: T) {
 
 #[cfg(test)]
 mod tests {
-    use qubit_atomic::atomic::primitive::AtomicUsize;
     use std::error::Error;
     use std::fmt::Display;
     use std::fmt::Formatter;
@@ -236,6 +235,8 @@ mod tests {
     use std::task::Context;
     use std::task::Poll;
     use std::task::Waker;
+
+    use qubit_atomic::atomic::primitive::AtomicUsize;
 
     use crate::error::SpiError;
     use crate::facade::AsyncEventBus;

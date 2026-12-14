@@ -7,7 +7,6 @@
 // =============================================================================
 //! Regression tests for asynchronous shutdown leader races.
 
-use qubit_atomic::atomic::primitive::AtomicBool;
 use std::future::Future;
 use std::future::poll_fn;
 use std::pin::Pin;
@@ -21,6 +20,7 @@ use std::task::Waker;
 use std::thread;
 use std::time::Duration;
 
+use qubit_atomic::atomic::primitive::AtomicBool;
 use qubit_clock::MonotonicClock;
 use qubit_clock::MonotonicInstant;
 use qubit_clock::StdMonotonicClock;

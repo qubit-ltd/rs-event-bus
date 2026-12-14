@@ -207,8 +207,9 @@ pub(crate) fn emit_diagnostic_owned(observers: Vec<Arc<DiagnosticObserver>>, dia
 
 #[cfg(test)]
 mod tests {
-    use qubit_atomic::atomic::primitive::AtomicUsize;
     use std::sync::Arc;
+
+    use qubit_atomic::atomic::primitive::AtomicUsize;
 
     use super::Diagnostic;
     use super::DiagnosticObserver;

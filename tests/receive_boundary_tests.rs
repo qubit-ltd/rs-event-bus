@@ -9,8 +9,6 @@
 //! facades.
 mod support;
 
-use qubit_atomic::atomic::primitive::AtomicBool;
-use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::error::Error as StdError;
 use std::fmt;
 use std::future::poll_fn;
@@ -25,6 +23,8 @@ use std::time::Duration;
 use std::time::Instant;
 use std::time::SystemTime;
 
+use qubit_atomic::atomic::primitive::AtomicBool;
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use qubit_event_bus::AsyncEventBus;
 use qubit_event_bus::CodecError;
 use qubit_event_bus::Diagnostic;

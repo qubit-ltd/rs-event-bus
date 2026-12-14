@@ -7,11 +7,11 @@
 // =============================================================================
 //! Regression coverage for destination rejection diagnostics.
 
-use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::future::pending;
 use std::sync::Arc;
 use std::sync::Mutex;
 
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use qubit_event_bus::AsyncEventBus;
 use qubit_event_bus::EventBus;
 use qubit_event_bus::error::SpiError;

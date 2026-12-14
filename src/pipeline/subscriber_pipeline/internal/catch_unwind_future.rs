@@ -137,13 +137,14 @@ fn panic_message(panic: &(dyn Any + Send)) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use qubit_atomic::atomic::primitive::AtomicUsize;
     use std::future::Future;
     use std::pin::Pin;
     use std::sync::Arc;
     use std::task::Context;
     use std::task::Poll;
     use std::task::Waker;
+
+    use qubit_atomic::atomic::primitive::AtomicUsize;
 
     use super::CatchUnwindFuture;
     use crate::error::DeliveryError;

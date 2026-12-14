@@ -483,7 +483,6 @@ fn ack_state_error(message: &'static str) -> DeliveryError {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use qubit_atomic::atomic::primitive::AtomicUsize;
     use std::alloc::GlobalAlloc;
     use std::alloc::Layout;
     use std::alloc::System;
@@ -495,6 +494,8 @@ pub(crate) mod tests {
     use std::task::Poll;
     use std::task::Wake;
     use std::task::Waker;
+
+    use qubit_atomic::atomic::primitive::AtomicUsize;
 
     use super::catch_async_panic;
     use crate::error::DeliveryError;

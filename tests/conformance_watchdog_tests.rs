@@ -7,7 +7,6 @@
 // =============================================================================
 #![cfg(feature = "conformance")]
 
-use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::fs;
 use std::fs::File;
 use std::future::Future;
@@ -25,6 +24,7 @@ use std::thread;
 use std::time::Duration;
 use std::time::Instant;
 
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use qubit_event_bus::SpiError;
 use qubit_event_bus::local::AsyncLocalEventBusProvider;
 use qubit_event_bus::local::LocalEventBusProvider;

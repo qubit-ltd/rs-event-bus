@@ -9,7 +9,6 @@
 
 #![allow(clippy::too_many_arguments)]
 
-use qubit_atomic::atomic::primitive::AtomicBool;
 use std::io::Error;
 use std::num::NonZeroU32;
 use std::panic::AssertUnwindSafe;
@@ -19,6 +18,7 @@ use std::sync::Mutex;
 use std::sync::PoisonError;
 use std::time::SystemTime;
 
+use qubit_atomic::atomic::primitive::AtomicBool;
 use qubit_id::Id;
 use qubit_retry::AttemptFailure;
 use qubit_retry::RetryConfig;

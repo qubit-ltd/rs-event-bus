@@ -23,9 +23,6 @@ use std::pin::Pin;
 use std::pin::pin;
 use std::sync::Arc;
 use std::sync::OnceLock;
-use qubit_atomic::atomic::primitive::AtomicBool;
-use qubit_atomic::atomic::primitive::AtomicU64;
-use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::task::Context;
 use std::task::Poll;
 use std::task::Waker;
@@ -33,6 +30,9 @@ use std::thread::yield_now;
 use std::time::Duration;
 use std::time::Instant;
 
+use qubit_atomic::atomic::primitive::AtomicBool;
+use qubit_atomic::atomic::primitive::AtomicU64;
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use qubit_event_bus::AsyncEventBus;
 use qubit_event_bus::EventBusFacadeConfig;
 use qubit_event_bus::error::ReceiveError;
@@ -423,11 +423,7 @@ fn sample(workload: &str, operations: usize) -> Sample {
     drop(runners);
     let _shutdown_report = block_on(bus.shutdown(ShutdownMode::Immediate)).unwrap();
     assert!(!runner_stopped, "runner terminated before the sample completed");
-    assert_eq!(
-        completed.load_relaxed(),
-        operations,
-        "incomplete handler sample"
-    );
+    assert_eq!(completed.load_relaxed(), operations, "incomplete handler sample");
     assert_eq!(
         counts.successes.load_relaxed(),
         operations,

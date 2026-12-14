@@ -7,7 +7,6 @@
 // =============================================================================
 //! Real handlers remain blocked until the application releases their gates.
 
-use qubit_atomic::atomic::primitive::AtomicBool;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::mpsc;
@@ -16,6 +15,7 @@ use std::time::Duration;
 
 use event_bus_documentation_consumer::bounded_shutdown::try_shutdown;
 use event_bus_documentation_consumer::bounded_shutdown::try_shutdown_async;
+use qubit_atomic::atomic::primitive::AtomicBool;
 use qubit_event_bus::AsyncEventBus;
 use qubit_event_bus::EventBus;
 use qubit_event_bus::error::SpiError;

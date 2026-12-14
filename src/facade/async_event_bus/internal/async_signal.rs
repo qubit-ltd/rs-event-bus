@@ -7,7 +7,6 @@
 // =============================================================================
 //! Waker registration for asynchronous facade state changes.
 
-use qubit_atomic::atomic::primitive::AtomicU64;
 use std::collections::HashMap;
 use std::mem::take;
 use std::panic::AssertUnwindSafe;
@@ -15,6 +14,8 @@ use std::panic::catch_unwind;
 use std::sync::Mutex;
 use std::sync::PoisonError;
 use std::task::Waker;
+
+use qubit_atomic::atomic::primitive::AtomicU64;
 
 use crate::internal::panic_payload::dispose_panic_payload;
 
@@ -98,7 +99,6 @@ fn dispose_waker(waker: Waker) {
 
 #[cfg(test)]
 mod tests {
-    use qubit_atomic::atomic::primitive::AtomicUsize;
     use std::panic::AssertUnwindSafe;
     use std::panic::catch_unwind;
     use std::sync::Arc;
@@ -108,6 +108,8 @@ mod tests {
     use std::task::RawWakerVTable;
     use std::task::Wake;
     use std::task::Waker;
+
+    use qubit_atomic::atomic::primitive::AtomicUsize;
 
     use super::AsyncSignal;
 

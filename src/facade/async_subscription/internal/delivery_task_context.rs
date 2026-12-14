@@ -7,7 +7,6 @@
 // =============================================================================
 //! Handler and retry processing state, separate from the receiver owner.
 
-use qubit_atomic::atomic::primitive::AtomicBool;
 use std::future::Future;
 use std::future::pending as pending_future;
 use std::future::poll_fn;
@@ -18,6 +17,7 @@ use std::panic::resume_unwind;
 use std::sync::Arc;
 use std::task::Poll;
 
+use qubit_atomic::atomic::primitive::AtomicBool;
 use qubit_id::Id;
 
 use super::super::AsyncEventBusInner;

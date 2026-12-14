@@ -7,12 +7,13 @@
 // =============================================================================
 //! Public facade contract tests for provider admission acknowledgements.
 
-use qubit_atomic::atomic::primitive::AtomicBool;
-use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::collections::VecDeque;
 use std::io::Error as IoError;
 use std::sync::Arc;
 use std::sync::Mutex;
+
+use qubit_atomic::atomic::primitive::AtomicBool;
+use qubit_atomic::atomic::primitive::AtomicUsize;
 
 mod support;
 

@@ -8,7 +8,6 @@
 //! Public async API regression probes for future destruction panics.
 mod support;
 
-use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::future::Future;
 use std::marker::PhantomData;
 use std::num::NonZeroUsize;
@@ -22,6 +21,7 @@ use std::thread::spawn;
 use std::time::Duration;
 use std::time::Instant;
 
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use qubit_clock::ManualMonotonicClock;
 use qubit_clock::MonotonicClock;
 use qubit_event_bus::AsyncEventBus;

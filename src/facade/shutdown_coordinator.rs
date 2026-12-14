@@ -350,8 +350,6 @@ fn dispose_shutdown_result(result: ShutdownResult) {
 
 #[cfg(test)]
 mod tests {
-    use qubit_atomic::atomic::primitive::AtomicBool;
-    use qubit_atomic::atomic::primitive::AtomicUsize;
     use std::fmt::Display;
     use std::fmt::Formatter;
     use std::io::Error;
@@ -366,6 +364,9 @@ mod tests {
     use std::task::Wake;
     use std::task::Waker;
     use std::time::Duration;
+
+    use qubit_atomic::atomic::primitive::AtomicBool;
+    use qubit_atomic::atomic::primitive::AtomicUsize;
 
     struct PanicPayload;
     impl Drop for PanicPayload {

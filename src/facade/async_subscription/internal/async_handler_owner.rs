@@ -7,12 +7,13 @@
 // =============================================================================
 //! Shared ownership for asynchronous subscriber callbacks.
 
-use qubit_atomic::atomic::primitive::AtomicBool;
 use std::ops::Deref;
 use std::panic::AssertUnwindSafe;
 use std::panic::catch_unwind;
 use std::sync::Arc;
 use std::sync::Weak;
+
+use qubit_atomic::atomic::primitive::AtomicBool;
 
 use crate::Diagnostic;
 use crate::error::DeliveryError;

@@ -7,7 +7,6 @@
 // =============================================================================
 //! Provider-shaped adapters used to exercise transport and settlement variants.
 
-use qubit_atomic::atomic::primitive::AtomicBool;
 use std::io::Error;
 use std::sync::Arc;
 use std::sync::Mutex;
@@ -19,6 +18,7 @@ use std::sync::mpsc::TryRecvError;
 use std::sync::mpsc::TrySendError;
 use std::time::Duration;
 
+use qubit_atomic::atomic::primitive::AtomicBool;
 use qubit_event_bus::error::SpiError;
 use qubit_event_bus::model::ProviderMessageMetadata;
 use qubit_event_bus::model::PublishAcknowledgement;

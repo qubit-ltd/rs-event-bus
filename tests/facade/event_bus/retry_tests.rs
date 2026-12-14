@@ -7,8 +7,6 @@
 // =============================================================================
 //! Verifies synchronous handler-pool availability while four handlers back off.
 
-use qubit_atomic::atomic::primitive::AtomicBool;
-use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::io;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
@@ -18,6 +16,8 @@ use std::thread;
 use std::time::Duration;
 use std::time::Instant;
 
+use qubit_atomic::atomic::primitive::AtomicBool;
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use qubit_clock::ManualMonotonicClock;
 use qubit_event_bus::DeliveryError;
 use qubit_event_bus::Diagnostic;

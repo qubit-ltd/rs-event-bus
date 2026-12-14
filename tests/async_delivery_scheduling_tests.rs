@@ -8,8 +8,6 @@
 //! Caller-driven scheduling and bounded settlement contracts.
 mod support;
 
-use qubit_atomic::atomic::primitive::AtomicBool;
-use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::collections::VecDeque;
 use std::num::NonZeroU32;
 use std::num::NonZeroUsize;
@@ -22,6 +20,8 @@ use std::task::Waker;
 use std::time::Duration;
 use std::time::SystemTime;
 
+use qubit_atomic::atomic::primitive::AtomicBool;
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use qubit_clock::ManualMonotonicClock;
 use qubit_clock::MonotonicClock;
 use qubit_clock::MonotonicInstant;

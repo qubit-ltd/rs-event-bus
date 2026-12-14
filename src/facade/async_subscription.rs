@@ -365,7 +365,6 @@ impl<T: 'static> Drop for AsyncSubscription<T> {
 
 #[cfg(test)]
 mod session_lease_registration_tests {
-    use qubit_atomic::atomic::primitive::AtomicUsize;
     use std::future::Future;
     use std::pin::Pin;
     use std::sync::Arc;
@@ -374,6 +373,8 @@ mod session_lease_registration_tests {
     use std::task::RawWaker;
     use std::task::RawWakerVTable;
     use std::task::Waker;
+
+    use qubit_atomic::atomic::primitive::AtomicUsize;
 
     use crate::facade::AsyncEventBus;
     use crate::local::LocalEventBusConfig;

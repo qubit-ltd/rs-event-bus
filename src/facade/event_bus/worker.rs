@@ -1532,8 +1532,9 @@ fn canceled_intent(
 
 #[cfg(test)]
 mod final_cleanup_tests {
-    use qubit_atomic::atomic::primitive::AtomicUsize;
     use std::sync::Arc;
+
+    use qubit_atomic::atomic::primitive::AtomicUsize;
 
     use super::release_resource;
     use crate::internal::panic_payload::dispose_panic_payload;

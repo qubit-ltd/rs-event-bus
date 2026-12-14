@@ -9,7 +9,6 @@
 
 mod registry;
 
-use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::future::Future;
 use std::io::Error;
 use std::pin::pin;
@@ -20,6 +19,7 @@ use std::task::Wake;
 use std::task::Waker;
 use std::thread;
 
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use qubit_event_bus::AsyncEventBusRegistry;
 use qubit_event_bus::EventBusConfig;
 use qubit_event_bus::EventBusFacadeConfig;

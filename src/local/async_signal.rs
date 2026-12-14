@@ -103,9 +103,10 @@ mod tests {
     use std::task::Waker;
     use std::thread;
 
-    use super::AsyncSignal;
     use qubit_atomic::atomic::primitive::AtomicBool;
     use qubit_atomic::atomic::primitive::AtomicUsize;
+
+    use super::AsyncSignal;
 
     struct CountedRawWaker {
         clones: AtomicUsize,

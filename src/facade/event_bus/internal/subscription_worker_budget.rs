@@ -7,8 +7,9 @@
 // =============================================================================
 //! Atomic limit on concurrent synchronous subscription coordinator threads.
 
-use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::sync::Arc;
+
+use qubit_atomic::atomic::primitive::AtomicUsize;
 
 use super::subscription_worker_permit::SubscriptionWorkerPermit;
 

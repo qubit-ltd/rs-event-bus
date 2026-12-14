@@ -7,8 +7,9 @@
 // =============================================================================
 //! First-poll admission evidence retained when a provider attempt is dropped.
 
-use qubit_atomic::atomic::primitive::AtomicBool;
 use std::sync::Arc;
+
+use qubit_atomic::atomic::primitive::AtomicBool;
 
 /// Retains conservative admission evidence if retry abandons an in-flight SPI
 /// call. Creating an unpolled attempt future does not create this guard.

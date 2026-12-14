@@ -72,13 +72,14 @@ pub struct EventBus {
 mod spawn_failure_tests {
     //! Tests cleanup behavior when provider or scheduler worker creation fails.
 
-    use qubit_atomic::atomic::primitive::AtomicUsize;
     use std::error::Error;
     use std::fmt;
     use std::io::Error as IoError;
     use std::num::NonZeroUsize;
     use std::sync::Arc;
     use std::time::Duration;
+
+    use qubit_atomic::atomic::primitive::AtomicUsize;
 
     use crate::error::ShutdownError;
     use crate::error::SpiError;

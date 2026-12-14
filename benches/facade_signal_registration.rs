@@ -9,8 +9,6 @@
 
 use std::hint::black_box;
 use std::sync::Arc;
-use qubit_atomic::atomic::primitive::AtomicUsize;
-use qubit_atomic::atomic::RmwOrder;
 use std::task::Context;
 use std::task::Poll;
 use std::task::RawWaker;
@@ -19,6 +17,8 @@ use std::task::Waker;
 use std::thread::Thread;
 use std::time::Instant;
 
+use qubit_atomic::atomic::RmwOrder;
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use qubit_event_bus::facade::AsyncEventBus;
 use qubit_event_bus::local::LocalEventBusConfig;
 use qubit_event_bus::model::PublishRequest;
@@ -186,11 +186,7 @@ fn sample_end_to_end() -> (u128, usize, usize, usize) {
             let _ = runner.as_mut().poll(&mut context);
             std::thread::yield_now();
         }
-        assert_eq!(
-            expected,
-            handled.load(),
-            "runner handled each publication"
-        );
+        assert_eq!(expected, handled.load(), "runner handled each publication");
         assert!(
             runner.as_mut().poll(&mut context).is_pending(),
             "settlement returns to receive wait"

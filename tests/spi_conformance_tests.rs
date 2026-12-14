@@ -10,8 +10,6 @@
 mod support;
 
 #[cfg(feature = "conformance")]
-use qubit_atomic::atomic::primitive::AtomicBool;
-#[cfg(feature = "conformance")]
 use std::panic::catch_unwind;
 use std::sync::Arc;
 #[cfg(feature = "conformance")]
@@ -26,6 +24,8 @@ use std::thread;
 use std::time::Duration;
 use std::time::SystemTime;
 
+#[cfg(feature = "conformance")]
+use qubit_atomic::atomic::primitive::AtomicBool;
 use qubit_event_bus::EventBus;
 use qubit_event_bus::EventBusConfig;
 use qubit_event_bus::SpiError;

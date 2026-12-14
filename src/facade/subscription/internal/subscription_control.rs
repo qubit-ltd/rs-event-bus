@@ -7,7 +7,6 @@
 // =============================================================================
 //! Shared cancellation, worker, and close-error state for one subscription.
 
-use qubit_atomic::atomic::primitive::AtomicBool;
 use std::sync::Arc;
 use std::sync::Condvar;
 use std::sync::Mutex;
@@ -18,6 +17,7 @@ use std::time::Duration;
 #[cfg(test)]
 use std::time::Instant;
 
+use qubit_atomic::atomic::primitive::AtomicBool;
 use qubit_id::Id;
 
 use self::worker_join_state::WorkerJoinState;
@@ -376,13 +376,13 @@ impl SubscriptionControl {
 
 #[cfg(test)]
 mod worker_join_tests {
-    use qubit_atomic::atomic::primitive::AtomicUsize;
     use std::panic::AssertUnwindSafe;
     use std::sync::Arc;
     use std::sync::mpsc;
     use std::thread;
     use std::time::Duration;
 
+    use qubit_atomic::atomic::primitive::AtomicUsize;
     use qubit_id::Id;
 
     use super::SubscriptionControl;
