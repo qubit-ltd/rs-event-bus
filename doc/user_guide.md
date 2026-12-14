@@ -368,7 +368,7 @@ The receipt reports only whether each subscriber **admitted** the message. Handl
 When one order event goes to both audit and the customer view, the two conditions differ like this:
 
 - `AtLeastOneAccepted`: at least one destination must report `Accepted`; `Filtered` is neither accepted nor rejected, so an `Accepted` plus `Filtered` result passes. A rejection at another destination does not fail this condition. If every destination is `Filtered`, no destination accepted the event and the check returns `NoAcceptedDestination`. On the built-in local provider, subscription filters run after admission, so a filtered delivery still appears as `Accepted` in the receipt.
-- `AtLeastOneAcceptedAndNoRejected`: at least one admission, and nobody rejected. The case above returns `RejectedDestinations`. The order example uses this condition.
+- `AtLeastOneAcceptedAndNoRejected`: require at least one `Accepted` destination and zero `Rejected` destinations. `Filtered` destinations count as neither accepted nor rejected, so one `Accepted` plus any number of `Filtered` destinations passes. A mix of `Accepted` and `Rejected` fails with `RejectedDestinations`; if all destinations are `Filtered`, the check fails with `NoAcceptedDestination`. The order example uses this stricter condition.
 
 ### Preflight rejection and an unconfirmed send
 
@@ -1381,13 +1381,24 @@ The synchronous and asynchronous Redis examples live in the separate [provider r
 
 `Strict` reports missing provider fixtures as failures; it cannot stop a SPI method or a future poll that never returns. Use `run_sync_with_profile_and_observer` or `run_async_with_profile_and_observer` to write a flushed progress line immediately before each instrumented operation. A `ConformanceProgress` gives the stable `case_id`, optional `context`, and current `stage`. The first factory event has no context. The observer runs synchronously, so keep it short; a blocked observer is also bounded only by the outer process.
 
-Build the test executable before starting its timeout. Then wrap one exact provider test in the standard-library watchdog from a full checkout:
+Build the test executable before starting its timeout. Capture Cargo's JSON messages and use the target-aware selector so an older same-name binary elsewhere in `target/debug/deps` cannot be chosen. The following runs the watchdog's own exact test; replace `test_name` with the exact conformance test when checking a provider:
 
 ```bash
-cargo +1.100.1 test --locked --features conformance --test conformance_watchdog_tests --no-run
-test_binary=$(find target/debug/deps -maxdepth 1 -type f -name 'conformance_watchdog_tests-*' -perm -u+x -print -quit)
+set -euo pipefail
+export CARGO_TARGET_DIR="/data_nvme/cargo/target/paseo/27dbce3e-a921-4a3a-8a23-7f6aeedc4a9c/rs-event-bus-59531b726b3a4b2b26ebcaf1"
+cargo_json=$(mktemp)
+test_binary_file=$(mktemp)
+test_list=$(mktemp)
+trap 'rm -f "$cargo_json" "$test_binary_file" "$test_list"' EXIT
+cargo +1.100.1 test --locked --features conformance --test conformance_watchdog_tests --no-run --message-format=json > "$cargo_json"
+python3 scripts/cargo_test_executable.py conformance_watchdog_tests < "$cargo_json" > "$test_binary_file"
+test_binary=$(cat "$test_binary_file")
+test_name=test_external_watchdog_bounds_all_runner_stuck_modes_and_observes_entry
+python3 scripts/run_conformance_watchdog.py --timeout-seconds 30 --label conformance-list -- \
+  "$test_binary" --list --exact "$test_name" > "$test_list"
+python3 -c 'import pathlib, sys; name = sys.argv[1]; lines = pathlib.Path(sys.argv[2]).read_text().splitlines(); count = sum(line.strip() == f"{name}: test" for line in lines); print(f"{name}: listed {count} time(s)"); sys.exit(0 if count == 1 else 1)' "$test_name" "$test_list"
 python3 scripts/run_conformance_watchdog.py --timeout-seconds 30 --label core-fixtures -- \
-  "$test_binary" --exact test_external_watchdog_bounds_all_runner_stuck_modes_and_observes_entry --nocapture --test-threads=1
+  "$test_binary" --exact "$test_name" --nocapture --test-threads=1
 ```
 
 The command after `--` is launched as a child with stdout and stderr inherited. On timeout the watchdog prints its label, returns 124, and kills the POSIX process group; on other platforms it kills and reaps the direct child only. A timed-out process does not return a complete report or clean remote provider state. Give fixtures unique resource names and arrange their own remote cleanup. Progress logs describe the last operation that started, not an operation that completed.

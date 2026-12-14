@@ -119,7 +119,7 @@ payload。该异常路径可能泄漏二次 payload 持有的资源，泄漏量�
 本 crate **不重导出**这些类型，调用方按需依赖对应 crate，避免版本耦合。
 
 **(P10) 生命周期显式且幂等。**
-`shutdown(ShutdownMode)` 与 `request_shutdown(ShutdownMode)` 是停机入口：前者等待完成，后者返回可复用 ticket 供后续观察；重复调用安全；停机后 API 返回 `Closed`；`Immediate` 可以加强正在进行的 `Graceful`。drop 同步订阅句柄不会取消 receiver。drop 异步句柄会同步 dispose control 并释放未启动或已暂停的 session，但不会等待 provider receiver close。总线运行时显式调用 `AsyncSubscription::close().await` 才会关闭 receiver 并返回其错误。保留句柄时丢弃 `run` future 会暂停 session，可再次运行；丢弃句柄则会从总线停机跟踪移除。内置 local provider 会释放 receiver 状态，并可能丢弃 pending 或 unsettled 工作；durable provider 按自身 receiver-drop 恢复契约处理。
+`shutdown(ShutdownMode)` 与 `request_shutdown(ShutdownMode)` 是停机入口：前者等待完成，后者返回可复用 ticket 供后续观察；重复调用安全；停机后 API 返回 `Closed`；`Immediate` 可以加强正在进行的 `Graceful`。drop 同步订阅句柄不会取消 receiver。drop 异步句柄会同步 dispose control 并释放未启动或已暂停的 session，但不会等待 provider receiver close。总线运行时显式调用 `AsyncSubscription::close().await` 才会关闭 receiver 并返回其错误。保留 `AsyncSubscription` 句柄时，丢弃挂起的 `run(...)` future 会暂停 session；保留该句柄，再用新的 `run(...)` future 即可恢复同一个 session。若丢弃句柄，control 会被释放，暂停的 session 也会结束。内置 local provider 会释放 receiver 状态，并可能丢弃 pending 或 unsettled 工作；durable provider 按自身 receiver-drop 恢复契约处理。
 
 ### 1.3 非目标
 
@@ -202,7 +202,7 @@ payload。该异常路径可能泄漏二次 payload 持有的资源，泄漏量�
 
 ### 2.3 crate 元数据、feature 与外部依赖
 
-- 包名 `qubit-event-bus`，支持版本范围 `0.21.x`，edition 2024，`rust-version = 1.94`。
+- 包名 `qubit-event-bus`，当前版本 `0.21.4`，edition 2024；当前工具链和 `rust-version` 均为 `1.100.1`（依据 `rust-toolchain.toml` 与 `Cargo.toml`）。
 - features：
   - `discovery = ["qubit-spi/inventory"]`：启用 `inventory` 驱动的 provider
     自动登记（见 §6.4）。

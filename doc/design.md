@@ -143,9 +143,10 @@ that is already in progress. Dropping a synchronous subscription handle does not
 its receiver. Dropping an async handle synchronously disposes its control and releases
 its unstarted or paused session; it does not await provider receiver close. Explicit
 `AsyncSubscription::close().await` performs receiver cleanup and exposes its error while
-the bus is running. An async `run` future may be dropped and polled again later while its
-handle is retained; this pauses the session rather than disposing it. These behaviors
-are defined.
+the bus is running. Dropping a pending `AsyncSubscription::run(...)` future pauses the
+session while its handle is retained. Keep that handle and call `run(...)` again with a
+new future to resume the same session. Dropping the handle instead disposes its control
+and releases the paused session.
 
 ### 1.3 Non-goals
 
@@ -229,7 +230,7 @@ facade. `local` does not know about any layer above the registry.
 
 ### 2.3 Crate metadata, features, and dependencies
 
-- Package `qubit-event-bus`, supported version range `0.21.x`, edition 2024, `rust-version = 1.94`.
+- Package `qubit-event-bus` version `0.21.4`, edition 2024, current toolchain and `rust-version = 1.100.1` (from `rust-toolchain.toml` and `Cargo.toml`).
 - Features:
   - `discovery = ["qubit-spi/inventory"]` enables inventory-driven provider
     registration (see §6.4).

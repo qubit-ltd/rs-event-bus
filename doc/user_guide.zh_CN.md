@@ -368,7 +368,7 @@ if let PublishAcknowledgement::DestinationAdmissions(destinations) = receipt.ack
 以订单事件同时发给审计和客户视图为例，两种条件的差别是：
 
 - `AtLeastOneAccepted`：至少有一个订阅者接纳即可。审计接纳、客户视图因队列已满拒绝时，检查仍通过。
-- `AtLeastOneAcceptedAndNoRejected`：至少一个接纳，并且没有人拒绝。上面那种情况会返回 `RejectedDestinations`。前面订单示例用的就是这个条件。
+- `AtLeastOneAcceptedAndNoRejected`：至少有一个目标状态为 `Accepted`，且 `Rejected` 数量必须为零。`Filtered` 既不算接纳，也不算拒绝，因此一个 `Accepted` 加任意多个 `Filtered` 仍可通过。若同时有 `Accepted` 和 `Rejected`，检查返回 `RejectedDestinations`；若全部都是 `Filtered`，则因没有任何接纳而返回 `NoAcceptedDestination`。前面的订单示例使用这个更严格的条件。
 
 ### 预检拒绝与未确认发送
 
@@ -1381,13 +1381,24 @@ Redis 的 `StartPosition` 仅初始化新建持久消费组；已有组的 curso
 
 `Strict` 会把缺少 provider fixture 报告为失败，但无法停止永不返回的 SPI 方法或 future poll。使用 `run_sync_with_profile_and_observer` 或 `run_async_with_profile_and_observer`，在每个已埋点操作开始前写出并 flush 进度。`ConformanceProgress` 提供稳定的 `case_id`、可选 `context` 和当前 `stage`；首次 factory 事件没有上下文。observer 在 runner 调用线程同步执行，应尽快返回；如果它自身阻塞，也只能由外层进程终止。
 
-先构建测试可执行文件，再从完整 checkout 用标准库 watchdog 包装某个精确 provider 测试：
+先构建测试可执行文件，再从完整 checkout 用按 Cargo target 选择的工具确定唯一二进制。这样即使 `target/debug/deps` 中有旧的同名文件，也不会误选。下面先运行 watchdog 自身的一项精确测试；检查 provider 时，将 `test_name` 替换为目标测试的完整名称：
 
 ```bash
-cargo +1.100.1 test --locked --features conformance --test conformance_watchdog_tests --no-run
-test_binary=$(find target/debug/deps -maxdepth 1 -type f -name 'conformance_watchdog_tests-*' -perm -u+x -print -quit)
+set -euo pipefail
+export CARGO_TARGET_DIR="/data_nvme/cargo/target/paseo/27dbce3e-a921-4a3a-8a23-7f6aeedc4a9c/rs-event-bus-59531b726b3a4b2b26ebcaf1"
+cargo_json=$(mktemp)
+test_binary_file=$(mktemp)
+test_list=$(mktemp)
+trap 'rm -f "$cargo_json" "$test_binary_file" "$test_list"' EXIT
+cargo +1.100.1 test --locked --features conformance --test conformance_watchdog_tests --no-run --message-format=json > "$cargo_json"
+python3 scripts/cargo_test_executable.py conformance_watchdog_tests < "$cargo_json" > "$test_binary_file"
+test_binary=$(cat "$test_binary_file")
+test_name=test_external_watchdog_bounds_all_runner_stuck_modes_and_observes_entry
+python3 scripts/run_conformance_watchdog.py --timeout-seconds 30 --label conformance-list -- \
+  "$test_binary" --list --exact "$test_name" > "$test_list"
+python3 -c 'import pathlib, sys; name = sys.argv[1]; lines = pathlib.Path(sys.argv[2]).read_text().splitlines(); count = sum(line.strip() == f"{name}: test" for line in lines); print(f"{name}: listed {count} time(s)"); sys.exit(0 if count == 1 else 1)' "$test_name" "$test_list"
 python3 scripts/run_conformance_watchdog.py --timeout-seconds 30 --label core-fixtures -- \
-  "$test_binary" --exact test_external_watchdog_bounds_all_runner_stuck_modes_and_observes_entry --nocapture --test-threads=1
+  "$test_binary" --exact "$test_name" --nocapture --test-threads=1
 ```
 
 `--` 后的命令作为子进程运行，其 stdout/stderr 直接继承。超时后 watchdog 输出 label、返回 124，并在 POSIX 下终止整个进程组；其他平台只 kill 并回收直接子进程。超时进程不会返回完整报告，也不会清理远端 provider 状态。fixture 应使用唯一资源名，并自行安排远端清理。进度日志说明最后开始执行的操作，不代表该操作已完成。
