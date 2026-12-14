@@ -13,7 +13,6 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::PoisonError;
-use std::sync::atomic::Ordering;
 use std::task::Poll;
 use std::time::Duration;
 
@@ -240,7 +239,7 @@ impl AsyncEventBusSpi for AsyncLocalEventBusSpi {
                 TransportPayload::Encoded(_) => unreachable!("encoded payload was rejected above"),
             };
             let validate_admission = |bus: &AsyncBusState| {
-                if self.shared.closed.load(Ordering::Acquire) {
+                if self.shared.closed.load() {
                     return Err(pre_admission_publish_error(Some(topic.as_str()), "provider_closed"));
                 }
                 if bus
@@ -287,7 +286,7 @@ impl AsyncEventBusSpi for AsyncLocalEventBusSpi {
                 let mut queue = mailbox.queue.lock();
                 let rejection = if queue.closed {
                     Some((AdmissionRejectionKind::SubscriptionClosed, "subscription is closed"))
-                } else if self.shared.closed.load(Ordering::Acquire) {
+                } else if self.shared.closed.load() {
                     Some((AdmissionRejectionKind::SubscriptionClosed, "provider is closing"))
                 } else if queue.pending_count() + queue.in_flight.len() >= mailbox.queue.capacity {
                     Some((
@@ -365,7 +364,7 @@ impl AsyncEventBusSpi for AsyncLocalEventBusSpi {
                 subscription_id: request.subscription_id(),
             };
             let mut bus = self.shared.state.lock().unwrap_or_else(PoisonError::into_inner);
-            if self.shared.closed.load(Ordering::Acquire) {
+            if self.shared.closed.load() {
                 return Err(operation_error("subscribe", Some(topic.as_str()), "provider_closed"));
             }
             if bus
@@ -427,7 +426,7 @@ impl AsyncEventBusSpi for AsyncLocalEventBusSpi {
                 if let Some(previous) = bus.outcome {
                     return Ok(previous);
                 }
-                self.shared.closed.store(true, Ordering::Release);
+                self.shared.closed.store(true);
             }
             let result = match mode {
                 ShutdownMode::Immediate => Ok(ShutdownOutcome::Complete),

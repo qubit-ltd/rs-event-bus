@@ -14,7 +14,6 @@ use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::PoisonError;
 use std::sync::Weak;
-use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use super::LocalCapacityMonitor;
@@ -246,7 +245,7 @@ impl EventBusSpi for LocalEventBusSpi {
         let payload_type_id = native_payload_type_id(message.payload());
         let queues = {
             let mut state = self.shared.state.lock().unwrap_or_else(PoisonError::into_inner);
-            if self.shared.closed.load(Ordering::Acquire) {
+            if self.shared.closed.load() {
                 return Err(pre_admission_publish_error(Some(topic.as_str()), "provider_closed"));
             }
             let queues = state.live_queues_for_topic(&topic);
@@ -277,7 +276,7 @@ impl EventBusSpi for LocalEventBusSpi {
             let mut state = queue.lock();
             let rejection = if state.closed {
                 Some((AdmissionRejectionKind::SubscriptionClosed, "subscription is closed"))
-            } else if self.shared.closed.load(Ordering::Acquire) {
+            } else if self.shared.closed.load() {
                 Some((AdmissionRejectionKind::SubscriptionClosed, "provider is closing"))
             } else if state.pending_count() + state.in_flight.len() >= queue.capacity {
                 Some((
@@ -348,7 +347,7 @@ impl EventBusSpi for LocalEventBusSpi {
             async_ready: Default::default(),
         });
         let mut state = self.shared.state.lock().unwrap_or_else(PoisonError::into_inner);
-        if self.shared.closed.load(Ordering::Acquire) {
+        if self.shared.closed.load() {
             return Err(operation_error(
                 "subscribe",
                 Some(request.topic().as_str()),
@@ -452,7 +451,7 @@ impl EventBusSpi for LocalEventBusSpi {
         }
         {
             let _state = self.shared.state.lock().unwrap_or_else(PoisonError::into_inner);
-            self.shared.closed.store(true, Ordering::Release);
+            self.shared.closed.store(true);
         }
         signal_changed(&self.shared);
 

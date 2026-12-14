@@ -7,11 +7,11 @@
 // =============================================================================
 //! Shared provider state retained by local SPI handles.
 
+use qubit_atomic::atomic::primitive::AtomicBool;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::sync::Condvar;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicBool;
 
 use super::bus_state::BusState;
 use crate::local::outstanding_budget::OutstandingBudget;
