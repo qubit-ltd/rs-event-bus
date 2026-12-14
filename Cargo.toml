@@ -2,7 +2,7 @@
 name = "qubit-event-bus"
 version = "0.21.4"
 edition = "2024"
-rust-version = "1.94"
+rust-version = "1.100.1"
 authors = ["Haixing Hu <starfish.hu@gmail.com>"]
 license = "Apache-2.0"
 repository = "https://github.com/qubit-ltd/rs-event-bus"
@@ -41,6 +41,7 @@ discovery = ["qubit-spi/inventory"]
 conformance = []
 
 [dependencies]
+qubit-atomic = { version = "^0.19", path = "../rs-atomic" }
 thiserror = "^2.0"
 qubit-clock = "^0.13"
 qubit-id = { version = "^0.7", features = ["uuid"] }
