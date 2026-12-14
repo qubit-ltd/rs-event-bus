@@ -230,7 +230,6 @@ impl AsyncEventSubscriptionSpi for AsyncLocalEventSubscription {
             }
             let settlement =
                 settlement.ok_or_else(|| invalid_token_error(Some(queue.topic.as_str()), "unknown_token"))?;
-            let now = self.shared.timer.clock().now().elapsed_since_origin();
             let mut state = queue.lock();
             let mut token_state = settlement.lock().unwrap_or_else(PoisonError::into_inner);
             if !Arc::ptr_eq(&state.receiver_identity, &token_state.receiver_identity) {
@@ -252,15 +251,48 @@ impl AsyncEventSubscriptionSpi for AsyncLocalEventSubscription {
             if !Arc::ptr_eq(&delivery.settlement, &settlement) {
                 return Err(invalid_token_error(Some(queue.topic.as_str()), "unknown_token"));
             }
+            if disposition == DeliveryDisposition::Retry {
+                drop(token_state);
+                drop(state);
+                let now = self.shared.timer.clock().now().elapsed_since_origin();
+                let mut state = queue.lock();
+                let mut token_state = settlement.lock().unwrap_or_else(PoisonError::into_inner);
+                if !Arc::ptr_eq(&state.receiver_identity, &token_state.receiver_identity) {
+                    return Err(invalid_token_error(Some(queue.topic.as_str()), "foreign_receiver"));
+                }
+                if let Some(previous) = token_state.disposition {
+                    return if previous == disposition {
+                        Ok(())
+                    } else {
+                        Err(invalid_token_error(
+                            Some(queue.topic.as_str()),
+                            "conflicting_disposition",
+                        ))
+                    };
+                }
+                let Some(delivery) = state.in_flight.get(token_state.token_id.as_ref()) else {
+                    return Err(invalid_token_error(Some(queue.topic.as_str()), "unknown_token"));
+                };
+                if !Arc::ptr_eq(&delivery.settlement, &settlement) {
+                    return Err(invalid_token_error(Some(queue.topic.as_str()), "unknown_token"));
+                }
+                let delivery = state
+                    .in_flight
+                    .remove(token_state.token_id.as_ref())
+                    .expect("validated in-flight delivery");
+                state.enqueue_front_at(delivery.event, now);
+                token_state.disposition = Some(disposition);
+                drop(token_state);
+                drop(state);
+                queue.async_ready.notify_all();
+                self.shared.changed.notify_all();
+                return Ok(());
+            }
             let delivery = state
                 .in_flight
                 .remove(token_state.token_id.as_ref())
                 .expect("validated in-flight delivery");
-            if disposition == DeliveryDisposition::Retry {
-                state.enqueue_front_at(delivery.event, now);
-            } else {
-                self.shared.outstanding.release(1, delivery.event.weight_bytes);
-            }
+            self.shared.outstanding.release(1, delivery.event.weight_bytes);
             token_state.disposition = Some(disposition);
             drop(token_state);
             drop(state);
