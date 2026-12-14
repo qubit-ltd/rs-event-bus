@@ -223,7 +223,7 @@ fn block_on<F: Future>(future: F) -> F::Output {
 
 struct StringCodec {
     content_type: ContentType,
-    encode_calls: Arc<std::sync::atomic::AtomicUsize>,
+    encode_calls: Arc<qubit_atomic::atomic::primitive::AtomicUsize>,
 }
 
 impl EventCodec<String> for StringCodec {
@@ -234,7 +234,7 @@ impl EventCodec<String> for StringCodec {
         None
     }
     fn encode(&self, value: &String) -> Result<Arc<[u8]>, CodecError> {
-        self.encode_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.encode_calls.seq_cst().fetch_add(1);
         Ok(Arc::from(value.as_bytes()))
     }
     fn decode(&self, payload: &EncodedPayload) -> Result<String, CodecError> {
@@ -246,8 +246,7 @@ impl EventCodec<String> for StringCodec {
 
 #[test]
 fn test_header_overflow_stops_before_weight_codec_and_provider_for_native_and_encoded() {
-    use std::sync::atomic::AtomicUsize;
-    use std::sync::atomic::Ordering;
+    use qubit_atomic::atomic::primitive::AtomicUsize;
 
     use crate::facade::HeaderLimits;
 
@@ -273,7 +272,7 @@ fn test_header_overflow_stops_before_weight_codec_and_provider_for_native_and_en
                 Ok(Some(envelope))
             })
             .native_payload_weight(move |_| {
-                weight_count.fetch_add(1, Ordering::SeqCst);
+                weight_count.seq_cst().fetch_add(1);
                 NonZeroUsize::new(1).unwrap()
             })
             .build();
@@ -288,14 +287,17 @@ fn test_header_overflow_stops_before_weight_codec_and_provider_for_native_and_en
         assert_eq!(failure.origin(), PipelineFailureOrigin::Configuration);
         assert_eq!(failure.publish_effect(), PublishEffect::NotAccepted);
         assert!(format!("{:?}", failure.error()).contains("Headers"));
-        assert_eq!(weights.load(Ordering::SeqCst), 0);
-        assert_eq!(encodes.load(Ordering::SeqCst), 0);
+        assert_eq!(weights.load_seq_cst(), 0);
+        assert_eq!(encodes.load_seq_cst(), 0);
         assert_eq!(state.lock().unwrap().calls, 0);
     }
 }
 
-fn dead_letter_request_for_marker_limit_test() -> (PublishRequest<String>, Arc<std::sync::atomic::AtomicUsize>) {
-    use std::sync::atomic::AtomicUsize;
+fn dead_letter_request_for_marker_limit_test() -> (
+    PublishRequest<String>,
+    Arc<qubit_atomic::atomic::primitive::AtomicUsize>,
+) {
+    use qubit_atomic::atomic::primitive::AtomicUsize;
 
     use crate::model::DEAD_LETTER_HEADER;
     use crate::model::DEAD_LETTER_HEADER_VALUE;
@@ -343,14 +345,12 @@ fn test_restored_dead_letter_marker_counts_toward_count_limit_before_callbacks()
     assert_eq!(failure.origin(), PipelineFailureOrigin::Configuration);
     assert_eq!(failure.publish_effect(), PublishEffect::NotAccepted);
     assert!(format!("{:?}", failure.error()).contains("CountExceeded"));
-    assert_eq!(encode_calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+    assert_eq!(encode_calls.load_seq_cst(), 0);
     assert_eq!(state.lock().unwrap().calls, 0);
 }
 
 #[test]
 fn test_restored_dead_letter_marker_bytes_count_toward_limit_before_callbacks() {
-    use std::sync::atomic::Ordering;
-
     use crate::facade::HeaderLimits;
 
     let (spi, state) = bus(PayloadModes::Encoded, 0);
@@ -367,7 +367,7 @@ fn test_restored_dead_letter_marker_bytes_count_toward_limit_before_callbacks() 
     assert_eq!(failure.origin(), PipelineFailureOrigin::Configuration);
     assert_eq!(failure.publish_effect(), PublishEffect::NotAccepted);
     assert!(format!("{:?}", failure.error()).contains("BytesExceeded"));
-    assert_eq!(encode_calls.load(Ordering::SeqCst), 0);
+    assert_eq!(encode_calls.load_seq_cst(), 0);
     assert_eq!(state.lock().unwrap().calls, 0);
 }
 

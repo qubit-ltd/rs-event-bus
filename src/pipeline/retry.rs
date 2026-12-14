@@ -8,12 +8,11 @@
 
 //! Publish-specific adapters for the `qubit-retry` execution API.
 
+use qubit_atomic::atomic::primitive::AtomicBool;
 use std::cell::Cell;
 use std::convert::identity;
 use std::future::Future;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::Ordering;
 
 // Tracks in-flight provider attempts and conservative admission evidence.
 mod internal;
@@ -165,12 +164,12 @@ where
             .await
             .inspect(|acknowledgement| {
                 if acknowledges_admission(acknowledgement) {
-                    seen_admission.store(true, Ordering::Release);
+                    seen_admission.store(true);
                 }
             })
             .map_err(|error| {
                 if error.publish_effect() == PublishEffect::MayHaveBeenAccepted {
-                    possible_admission_seen.store(true, Ordering::Release);
+                    possible_admission_seen.store(true);
                 }
                 PublishError::from(error)
             });
@@ -347,11 +346,11 @@ where
     // A reply disarms the guard, including an explicit rejection or an ACK.
     in_flight.completed = true;
     if result.as_ref().is_ok_and(acknowledges_admission) {
-        seen_admission.store(true, Ordering::Release);
+        seen_admission.store(true);
     }
     result.map_err(|error| {
         if error.publish_effect() == PublishEffect::MayHaveBeenAccepted {
-            possible_admission_seen.store(true, Ordering::Release);
+            possible_admission_seen.store(true);
         }
         PublishAttemptError::new(error.kind(), error.retryable(), error.publish_effect(), error)
     })
@@ -378,12 +377,11 @@ fn acknowledges_admission(acknowledgement: &PublishAcknowledgement) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use qubit_atomic::atomic::primitive::AtomicBool;
     use std::cell::Cell;
     use std::future::Future;
     use std::future::pending;
     use std::sync::Arc;
-    use std::sync::atomic::AtomicBool;
-    use std::sync::atomic::Ordering;
     use std::task::Context;
     use std::task::Poll;
     use std::task::Waker;
@@ -445,7 +443,7 @@ mod tests {
             "unknown hard timeout must abort before custom retry"
         );
         assert_eq!(calls.get(), 1);
-        assert!(seen_unknown.load(Ordering::Acquire));
+        assert!(seen_unknown.load());
     }
     #[test]
     fn test_hard_attempt_timeout_cannot_bypass_uncertainty_gate() {

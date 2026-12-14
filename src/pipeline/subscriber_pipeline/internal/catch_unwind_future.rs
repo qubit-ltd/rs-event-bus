@@ -137,11 +137,10 @@ fn panic_message(panic: &(dyn Any + Send)) -> &'static str {
 
 #[cfg(test)]
 mod tests {
+    use qubit_atomic::atomic::primitive::AtomicUsize;
     use std::future::Future;
     use std::pin::Pin;
     use std::sync::Arc;
-    use std::sync::atomic::AtomicUsize;
-    use std::sync::atomic::Ordering;
     use std::task::Context;
     use std::task::Poll;
     use std::task::Waker;
@@ -165,7 +164,7 @@ mod tests {
 
     impl Drop for DropProbe {
         fn drop(&mut self) {
-            self.drops.fetch_add(1, Ordering::SeqCst);
+            self.drops.seq_cst().fetch_add(1);
             assert!(!self.panic_on_drop, "probe drop panic");
         }
     }
@@ -187,7 +186,7 @@ mod tests {
         };
         assert!(error.to_string().contains("handler"));
         drop(wrapped);
-        assert_eq!(drops.load(Ordering::SeqCst), 1);
+        assert_eq!(drops.load_seq_cst(), 1);
     }
 
     #[test]
@@ -213,7 +212,7 @@ mod tests {
                 .contains("original handler error")
         );
         drop(wrapped);
-        assert_eq!(drops.load(Ordering::SeqCst), 1);
+        assert_eq!(drops.load_seq_cst(), 1);
     }
 
     #[test]
@@ -227,7 +226,7 @@ mod tests {
         }
         impl Drop for PendingDrop {
             fn drop(&mut self) {
-                self.0.fetch_add(1, Ordering::SeqCst);
+                self.0.seq_cst().fetch_add(1);
                 panic!("cancel drop panic");
             }
         }
@@ -240,6 +239,6 @@ mod tests {
             Poll::Pending
         ));
         drop(wrapped);
-        assert_eq!(drops.load(Ordering::SeqCst), 1);
+        assert_eq!(drops.load_seq_cst(), 1);
     }
 }

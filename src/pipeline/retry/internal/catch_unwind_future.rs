@@ -119,11 +119,10 @@ fn drop_future<F: Future>(future: &mut Option<Pin<Box<F>>>) -> Result<(), Box<dy
 
 #[cfg(test)]
 mod tests {
+    use qubit_atomic::atomic::primitive::AtomicUsize;
     use std::future::Future;
     use std::pin::Pin;
     use std::sync::Arc;
-    use std::sync::atomic::AtomicUsize;
-    use std::sync::atomic::Ordering;
     use std::task::Context;
     use std::task::Poll;
     use std::task::Waker;
@@ -148,7 +147,7 @@ mod tests {
     }
     impl Drop for ReadyDropPanic {
         fn drop(&mut self) {
-            self.0.fetch_add(1, Ordering::SeqCst);
+            self.0.seq_cst().fetch_add(1);
             panic!("SPI future drop panic");
         }
     }
@@ -165,7 +164,7 @@ mod tests {
             })))
         ));
         drop(wrapped);
-        assert_eq!(drops.load(Ordering::SeqCst), 1);
+        assert_eq!(drops.load_seq_cst(), 1);
     }
 
     #[test]
@@ -179,7 +178,7 @@ mod tests {
         }
         impl Drop for PollAndDropPanic {
             fn drop(&mut self) {
-                self.0.fetch_add(1, Ordering::SeqCst);
+                self.0.seq_cst().fetch_add(1);
                 panic!("drop panic");
             }
         }
@@ -190,7 +189,7 @@ mod tests {
             Poll::Ready(Err(_))
         ));
         drop(wrapped);
-        assert_eq!(drops.load(Ordering::SeqCst), 1);
+        assert_eq!(drops.load_seq_cst(), 1);
     }
 
     #[test]
@@ -198,7 +197,7 @@ mod tests {
         struct PanicOnDrop(Arc<AtomicUsize>);
         impl Drop for PanicOnDrop {
             fn drop(&mut self) {
-                self.0.fetch_add(1, Ordering::SeqCst);
+                self.0.seq_cst().fetch_add(1);
                 panic!("panic payload destructor panic");
             }
         }
@@ -216,6 +215,6 @@ mod tests {
         };
         dispose_panic_payload(payload);
         drop(wrapped);
-        assert_eq!(drops.load(Ordering::SeqCst), 1, "panic payload destructor runs once");
+        assert_eq!(drops.load_seq_cst(), 1, "panic payload destructor runs once");
     }
 }
