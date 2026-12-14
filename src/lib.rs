@@ -60,10 +60,15 @@
 //!
 //! Use [`EventBus`] with [`Subscription`] for callback based synchronous
 //! delivery. Use [`AsyncEventBus`] with [`AsyncSubscription`] when the
-//! application already drives asynchronous tasks. An async subscription must
-//! keep [`AsyncSubscription::run`] polled; pausing it retains the session and
-//! its facade owned work, while dropping the handle closes the ephemeral
-//! provider subscription.
+//! application already drives asynchronous tasks. Keep
+//! [`AsyncSubscription::run`] polled while receiving. Dropping that future
+//! while retaining its handle pauses the session and preserves facade-owned
+//! work for a later run. Dropping the handle synchronously disposes its control
+//! and releases its unstarted or paused session, but does not await provider
+//! receiver close. Call [`AsyncSubscription::close`] while the bus is running
+//! when provider cleanup must complete and its error must be observed. The
+//! built-in local provider may discard pending or unsettled work when its
+//! receiver is dropped; durable providers follow their own recovery contract.
 //!
 //! ## Admission and lifecycle
 //!
@@ -71,10 +76,12 @@
 //! execution or business completion. With partial admission, retrying the whole
 //! publish may duplicate deliveries already accepted by some destinations. A
 //! synchronous [`Subscription`] handle drop does not cancel its receiver; call
-//! its explicit cancellation operation. Shut down the bus explicitly with a
-//! bounded graceful shutdown when the application needs a completion report.
-//! The built-in local provider is in-memory and non-persistent: process exit,
-//! close, or drop can discard pending work.
+//! its explicit cancellation operation. Explicitly await async subscription
+//! close when provider receiver cleanup and its error must be observed. Shut
+//! down the bus with a bounded graceful shutdown when the application needs a
+//! completion report. The built-in local provider is in-memory and
+//! non-persistent: process exit, receiver close, or receiver drop can discard
+//! pending work.
 //!
 //! [`model::AdmissionRequirement`] selects the admission condition a checked
 //! publish must meet. [`EventBusRegistry`] and [`AsyncEventBusRegistry`] create
@@ -89,10 +96,10 @@
 //! guides or design documents to match an API change, commit the documents
 //! first, then update all four links to the full SHA of that commit.
 //!
-//! - [User guide](https://github.com/qubit-ltd/rs-event-bus/blob/b1f71195fe1598efb2a8c49389c3d91238484fee/doc/user_guide.md)
-//! - [用户指南](https://github.com/qubit-ltd/rs-event-bus/blob/b1f71195fe1598efb2a8c49389c3d91238484fee/doc/user_guide.zh_CN.md)
-//! - [Design](https://github.com/qubit-ltd/rs-event-bus/blob/b1f71195fe1598efb2a8c49389c3d91238484fee/doc/design.md)
-//! - [设计文档](https://github.com/qubit-ltd/rs-event-bus/blob/b1f71195fe1598efb2a8c49389c3d91238484fee/doc/design.zh_CN.md)
+//! - [User guide](https://github.com/qubit-ltd/rs-event-bus/blob/bfd573793c6723e5b183e07f2c503ada860cefdb/doc/user_guide.md)
+//! - [用户指南](https://github.com/qubit-ltd/rs-event-bus/blob/bfd573793c6723e5b183e07f2c503ada860cefdb/doc/user_guide.zh_CN.md)
+//! - [Design](https://github.com/qubit-ltd/rs-event-bus/blob/bfd573793c6723e5b183e07f2c503ada860cefdb/doc/design.md)
+//! - [设计文档](https://github.com/qubit-ltd/rs-event-bus/blob/bfd573793c6723e5b183e07f2c503ada860cefdb/doc/design.zh_CN.md)
 
 #![deny(missing_docs)]
 pub use error::CapabilityError;

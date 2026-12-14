@@ -140,7 +140,7 @@ Check `duplicate_possible` first. If it is true, reconcile by input event ID bef
 
 At startup, call both subscription functions and keep their `Subscription` handles in application state. After a successful order commit, call `publish_order_created`. Its receipt reports provider admission, not successful audit or view writes. The `AuditLog` and `CustomerOrderView` traits are application interfaces; connect them to your actual stores. See the [user guide](doc/user_guide.md) for admission failures and delivery policy.
 
-For shutdown, stop business ingress and event sources first, then retain subscription handles and drive bounded bus shutdown directly. Avoid calling sync `Subscription::cancel()` before that deadline: it can wait without a bound for a running handler, and local receiver close discards queued messages. Graceful shutdown drains work already owned by the facade, but does not guarantee that provider queues drain before its deadline. Dropping a sync handle does not cancel it. With the async facade, drive `AsyncSubscription::run()` in a background task, then drive bounded bus shutdown directly; shutdown takes ownership of retained sessions. If the bus is still running and a provider receiver close error must be observed separately, await `close()` within an application deadline. If shutdown has already started, `close()` returns `LifecycleError::Closed`; continue driving shutdown to observe its result. Async handle drop requests disposal but cannot return an asynchronous provider close error. See the [lifecycle guide](doc/user_guide.md#lifecycle-waiting-and-shutdown) when that error must be observed.
+For shutdown, stop business ingress and event sources first, then retain subscription handles and drive bounded bus shutdown directly. Avoid calling sync `Subscription::cancel()` before that deadline: it can wait without a bound for a running handler, and local receiver close discards queued messages. Graceful shutdown drains work already owned by the facade, but does not guarantee that provider queues drain before its deadline. Dropping a sync handle does not cancel it. With the async facade, drive `AsyncSubscription::run()` in a background task, then drive bounded bus shutdown directly; shutdown takes ownership of retained sessions. Dropping the `run()` future while retaining its handle pauses the session, which can later resume. Dropping the handle synchronously disposes its control and removes it from shutdown tracking; it does not await provider receiver close. If the bus is still running and a provider close error must be observed, await `close()` within an application deadline. If shutdown has already started, `close()` returns `LifecycleError::Closed`; continue driving shutdown to observe its result. See the [lifecycle guide](doc/user_guide.md#lifecycle-waiting-and-shutdown) for details.
 
 ### Assemble one shared bus at startup
 
@@ -211,17 +211,17 @@ In offline environments, activate a virtual environment where these pinned tools
 
 ```bash
 # Run tests with the default feature set
-cargo test
+cargo +1.100.1 test --locked
 
 # Run tests with all declared features
-cargo test --all-features
+cargo +1.100.1 test --locked --all-features
 
 # Project CI checks
 ./.infra/bin/ci-check.sh
 
 # Documentation checks only, with an already prepared environment
 package_list=$(mktemp)
-cargo package --list --locked --allow-dirty > "$package_list"
+cargo +1.100.1 package --list --locked --allow-dirty > "$package_list"
 ./scripts/run-documentation-checks.sh contract "$package_list"
 rm -f "$package_list"
 ./scripts/run-documentation-checks.sh examples
@@ -230,7 +230,7 @@ rm -f "$package_list"
 ./.infra/bin/coverage.sh
 ```
 
-`./.infra/bin/ci-check.sh` requires Python 3.11 or newer. This requirement is separate from the legacy Redis/task compatibility command, which supports Python 3.10; adding `--execution-services-root` to that command requires Python 3.11 or newer.
+`./.infra/bin/ci-check.sh` requires Python 3.11 or newer.
 
 ## License
 

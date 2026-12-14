@@ -193,9 +193,12 @@ impl PublishReceipt {
     /// - `requirement`: minimum admission condition to enforce.
     ///
     /// # Returns
-    /// `Ok(())` when the admission result satisfies `requirement`. A confirmed
-    /// opaque provider acknowledgement or reported destination admission
-    /// satisfies `ProviderOrDestinationAccepted`.
+    /// `Ok(())` when the admission result satisfies `requirement`. An opaque
+    /// provider `Accepted` acknowledgement satisfies
+    /// `ProviderOrDestinationAccepted` at the provider's declared admission
+    /// boundary; it does not require the stronger `Confirmed` transport
+    /// guarantee. Reported destination admissions also satisfy this
+    /// requirement when at least one destination accepted the event.
     ///
     /// # Errors
     /// Returns [`AdmissionCheckError::Dropped`] if interception stopped

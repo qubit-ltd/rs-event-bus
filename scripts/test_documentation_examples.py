@@ -45,7 +45,7 @@ FILE_HEADER = (
     "//    Licensed under the Apache License, Version 2.0.\n"
     "// =============================================================================\n"
 )
-DOC_SHA = "6e8db1c737e4cd9d98acccce9631a6f5a2690ca1"
+DOC_SHA = "bfd573793c6723e5b183e07f2c503ada860cefdb"
 DOC_LINKS = (
     ("User guide", "doc/user_guide.md"),
     ("用户指南", "doc/user_guide.zh_CN.md"),
@@ -127,6 +127,14 @@ def run_case(mutator, args=(), snapshot=False, git_env=None, snapshot_missing=No
             snapshot_sha = subprocess.run(
                 ["git", "rev-parse", "HEAD"], cwd=root, check=True, capture_output=True, text=True
             ).stdout.strip()
+            checker_path = root / "scripts/check_documentation_examples.py"
+            checker_path.write_text(
+                checker_path.read_text(encoding="utf-8").replace(
+                    f'EXPECTED_SNAPSHOT_SHA = "{DOC_SHA}"',
+                    f'EXPECTED_SNAPSHOT_SHA = "{snapshot_sha}"',
+                ),
+                encoding="utf-8",
+            )
             lib_path.write_text(lib_path.read_text(encoding="utf-8").replace(DOC_SHA, snapshot_sha), encoding="utf-8")
             method_path.write_text(method_path.read_text(encoding="utf-8").replace(DOC_SHA, snapshot_sha), encoding="utf-8")
         mutator(root)
@@ -481,7 +489,7 @@ def unknown_snapshot(root):
 
 
 result = run_case(unknown_snapshot, args=SNAPSHOT_ARGS, snapshot=True)
-assert result.returncode != 0 and "snapshot 0000000000000000000000000000000000000000 unavailable" in result.stdout + result.stderr
+assert result.returncode != 0 and "uses snapshot SHA 0000000000000000000000000000000000000000; expected" in result.stdout + result.stderr
 
 with tempfile.TemporaryDirectory() as directory:
     root = Path(directory) / "repository"

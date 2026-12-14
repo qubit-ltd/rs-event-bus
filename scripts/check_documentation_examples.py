@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from markdown_headings import heading_titles
 
 ROOT = Path(__file__).resolve().parents[1]
+EXPECTED_SNAPSHOT_SHA = "bfd573793c6723e5b183e07f2c503ada860cefdb"
 LOCAL = "examples/local_delivery.rs"
 LIB = "src/lib.rs"
 ASYNC = "tests/fixtures/documentation_consumer/src/bin/async_local.rs"
@@ -202,7 +203,12 @@ def main():
                 f"https://github.com/qubit-ltd/rs-event-bus/blob/<40-lowercase-hex-sha>/{path}"
             )
         else:
-            document_shas[label] = expected.group(1)
+            sha = expected.group(1)
+            document_shas[label] = sha
+            if sha != EXPECTED_SNAPSHOT_SHA:
+                errors.append(
+                    f"{LIB}: [{label}] uses snapshot SHA {sha}; expected {EXPECTED_SNAPSHOT_SHA}"
+                )
     if len(set(document_shas.values())) > 1:
         for label, sha in document_shas.items():
             errors.append(f"{LIB}: [{label}] uses snapshot SHA {sha}, but all four links must use the same SHA")
