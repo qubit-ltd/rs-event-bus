@@ -125,6 +125,27 @@ struct QueueState {
     manual_time: Duration,
     receive_waiters: usize,
     wake_observations: usize,
+    reject_gate: Option<(String, Arc<SettlementGate>)>,
+}
+
+#[derive(Default)]
+pub(crate) struct SettlementGate {
+    released: Mutex<bool>,
+    ready: Condvar,
+}
+
+impl SettlementGate {
+    pub(crate) fn release(&self) {
+        *self.released.lock().unwrap() = true;
+        self.ready.notify_all();
+    }
+
+    fn wait(&self) {
+        let mut released = self.released.lock().unwrap();
+        while !*released {
+            released = self.ready.wait(released).unwrap();
+        }
+    }
 }
 
 pub(crate) fn full_capabilities() -> EventBusCapabilities {
@@ -351,6 +372,7 @@ impl FakeEventBusSpi {
             .flat_map(|(_, queue)| queue.0.lock().unwrap().settlement_dispositions.clone())
             .collect()
     }
+
     pub(crate) fn set_foreign_settlement_behavior(&mut self, behavior: ForeignSettlementBehavior) {
         self.foreign_settlement_behavior = behavior;
         self.foreign_settlement_attempted.store(false);
@@ -816,6 +838,29 @@ impl FakeAsyncEventBusSpi {
             .collect()
     }
 
+    pub(crate) fn disposition(&self, receiver_id: Id, token: &str) -> Option<DeliveryDisposition> {
+        self.queues
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|(id, _)| *id == receiver_id)
+            .and_then(|(_, queue)| queue.lock().unwrap().settled.get(token).copied())
+    }
+
+    pub(crate) fn gate_reject(&self, receiver_id: Id, token: &str) -> Arc<SettlementGate> {
+        let queue = self
+            .queues
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|(id, _)| *id == receiver_id)
+            .map(|(_, queue)| queue.clone())
+            .expect("source receiver queue");
+        let gate = Arc::new(SettlementGate::default());
+        queue.lock().unwrap().reject_gate = Some((token.to_owned(), gate.clone()));
+        gate
+    }
+
     pub(crate) fn panic_on_capabilities(&self) {
         self.capabilities_panics.store(true);
     }
@@ -1232,6 +1277,18 @@ impl AsyncEventSubscriptionSpi for FakeAsyncEventSubscriptionSpi {
         {
             Err(spi_error("settle"))
         } else {
+            let key = settlement_token_key(token);
+            let gate = self
+                .queue
+                .lock()
+                .unwrap()
+                .reject_gate
+                .as_ref()
+                .filter(|(gated_token, _)| *gated_token == key && disposition == DeliveryDisposition::Reject)
+                .map(|(_, gate)| gate.clone());
+            if let Some(gate) = gate {
+                gate.wait();
+            }
             let mut state = self.queue.lock().unwrap();
             let should_fail = state.fail_settle_always || take(&mut state.fail_next_settle);
             drop(state);
