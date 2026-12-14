@@ -233,6 +233,9 @@ impl AsyncEventSubscriptionSpi for AsyncLocalEventSubscription {
             let now = self.shared.timer.clock().now().elapsed_since_origin();
             let mut state = queue.lock();
             let mut token_state = settlement.lock().unwrap_or_else(PoisonError::into_inner);
+            if !Arc::ptr_eq(&state.receiver_identity, &token_state.receiver_identity) {
+                return Err(invalid_token_error(Some(queue.topic.as_str()), "foreign_receiver"));
+            }
             if let Some(previous) = token_state.disposition {
                 return if previous == disposition {
                     Ok(())
@@ -324,6 +327,7 @@ fn pop_message(
     let token_id = format!("{}:{next}", event.event_id()).into_boxed_str();
     let settlement = Arc::new(Mutex::new(LocalSettlementState {
         token_id: token_id.clone(),
+        receiver_identity: Arc::clone(&state.receiver_identity),
         disposition: None,
     }));
     event.record_delivery_attempt();

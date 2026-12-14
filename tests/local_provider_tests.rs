@@ -1664,3 +1664,96 @@ fn test_settlement_rejects_forged_provider_state_without_losing_real_token() {
     assert_eq!("invalid_settlement_token", error.kind());
     subscription.settle(&token, DeliveryDisposition::Accept).unwrap();
 }
+
+#[test]
+fn test_local_settlement_rejects_token_from_distinct_receiver_with_same_id() {
+    let first_spi = create(&LocalEventBusConfig::new().queue_capacity(1));
+    let second_spi = create(&LocalEventBusConfig::new().queue_capacity(1));
+    let mut first = first_spi.subscribe(request(81, "identity")).unwrap();
+    let mut second = second_spi.subscribe(request(81, "identity")).unwrap();
+    let _ = first_spi.publish(outbound("identity", 1)).unwrap();
+    let _ = second_spi.publish(outbound("identity", 2)).unwrap();
+    let ReceiveOutcome::Message(mut first_message) = first.receive(Duration::ZERO).unwrap() else {
+        panic!("first event")
+    };
+    let ReceiveOutcome::Message(mut second_message) = second.receive(Duration::ZERO).unwrap() else {
+        panic!("second event")
+    };
+    let old_token = first_message.take_settlement().unwrap();
+    let own_token = second_message.take_settlement().unwrap();
+    first.settle(&old_token, DeliveryDisposition::Accept).unwrap();
+    first.settle(&old_token, DeliveryDisposition::Accept).unwrap();
+    assert_eq!(
+        "invalid_settlement_token",
+        second
+            .settle(&old_token, DeliveryDisposition::Accept)
+            .unwrap_err()
+            .kind()
+    );
+    assert_eq!(
+        "invalid_settlement_token",
+        second
+            .settle(&old_token, DeliveryDisposition::Reject)
+            .unwrap_err()
+            .kind()
+    );
+    let PublishAcknowledgement::DestinationAdmissions(admissions) =
+        second_spi.publish(outbound("identity", 3)).unwrap()
+    else {
+        panic!("local provider reports admission")
+    };
+    assert!(
+        matches!(admissions[0].status(), AdmissionStatus::Rejected(_)),
+        "foreign settlement must not release capacity"
+    );
+    second.settle(&own_token, DeliveryDisposition::Accept).unwrap();
+    second.settle(&own_token, DeliveryDisposition::Accept).unwrap();
+    assert_eq!(
+        "invalid_settlement_token",
+        second
+            .settle(&own_token, DeliveryDisposition::Reject)
+            .unwrap_err()
+            .kind()
+    );
+}
+
+#[test]
+fn test_local_settlement_rejects_token_after_same_id_receiver_recreated() {
+    let spi = create(&LocalEventBusConfig::new().queue_capacity(1));
+    let mut old = spi.subscribe(request(82, "recreated-identity")).unwrap();
+    let _ = spi.publish(outbound("recreated-identity", 1)).unwrap();
+    let ReceiveOutcome::Message(mut message) = old.receive(Duration::ZERO).unwrap() else {
+        panic!("event")
+    };
+    let old_token = message.take_settlement().unwrap();
+    old.settle(&old_token, DeliveryDisposition::Accept).unwrap();
+    old.settle(&old_token, DeliveryDisposition::Accept).unwrap();
+    old.close().unwrap();
+    let mut new = spi.subscribe(request(82, "recreated-identity")).unwrap();
+    let _ = spi.publish(outbound("recreated-identity", 2)).unwrap();
+    let ReceiveOutcome::Message(mut message) = new.receive(Duration::ZERO).unwrap() else {
+        panic!("new event")
+    };
+    let own_token = message.take_settlement().unwrap();
+    assert_eq!(
+        "invalid_settlement_token",
+        new.settle(&old_token, DeliveryDisposition::Accept).unwrap_err().kind()
+    );
+    assert_eq!(
+        "invalid_settlement_token",
+        new.settle(&old_token, DeliveryDisposition::Reject).unwrap_err().kind()
+    );
+    let PublishAcknowledgement::DestinationAdmissions(admissions) =
+        spi.publish(outbound("recreated-identity", 3)).unwrap()
+    else {
+        panic!("local provider reports admission")
+    };
+    assert!(matches!(admissions[0].status(), AdmissionStatus::Rejected(_)));
+    new.settle(&own_token, DeliveryDisposition::Accept).unwrap();
+    new.settle(&own_token, DeliveryDisposition::Accept).unwrap();
+    assert_eq!(
+        "invalid_settlement_token",
+        new.settle(&own_token, DeliveryDisposition::Reject).unwrap_err().kind()
+    );
+    new.close().unwrap();
+}
