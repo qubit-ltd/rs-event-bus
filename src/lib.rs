@@ -92,14 +92,21 @@
 //!
 //! ## Further reading
 //!
-//! These links point to versioned documentation snapshots. When updating user
-//! guides or design documents to match an API change, commit the documents
-//! first, then update all four links to the full SHA of that commit.
+//! These links point to versioned documentation snapshots. To update them,
+//! first commit the four current bilingual user-guide and design documents in
+//! a separate, readable commit. Then replace the full snapshot SHA in all four
+//! links below, the two method links in `src/facade/async_subscription.rs`,
+//! `EXPECTED_SNAPSHOT_SHA` in `scripts/check_documentation_examples.py`, and
+//! `DOC_SHA` in `scripts/test_documentation_examples.py`. Keep the document
+//! content commit in the candidate history so the links resolve. If history is
+//! rewritten, synchronize the SHA in all of these locations with the new
+//! content commit, then run `./scripts/check-documentation.sh` to verify the
+//! local snapshot, method anchors, and documentation script tests.
 //!
-//! - [User guide](https://github.com/qubit-ltd/rs-event-bus/blob/bfd573793c6723e5b183e07f2c503ada860cefdb/doc/user_guide.md)
-//! - [用户指南](https://github.com/qubit-ltd/rs-event-bus/blob/bfd573793c6723e5b183e07f2c503ada860cefdb/doc/user_guide.zh_CN.md)
-//! - [Design](https://github.com/qubit-ltd/rs-event-bus/blob/bfd573793c6723e5b183e07f2c503ada860cefdb/doc/design.md)
-//! - [设计文档](https://github.com/qubit-ltd/rs-event-bus/blob/bfd573793c6723e5b183e07f2c503ada860cefdb/doc/design.zh_CN.md)
+//! - [User guide](https://github.com/qubit-ltd/rs-event-bus/blob/eb1a8dc3a6e9b5de44e596e57c6ecca9cbfc8ffe/doc/user_guide.md)
+//! - [用户指南](https://github.com/qubit-ltd/rs-event-bus/blob/eb1a8dc3a6e9b5de44e596e57c6ecca9cbfc8ffe/doc/user_guide.zh_CN.md)
+//! - [Design](https://github.com/qubit-ltd/rs-event-bus/blob/eb1a8dc3a6e9b5de44e596e57c6ecca9cbfc8ffe/doc/design.md)
+//! - [设计文档](https://github.com/qubit-ltd/rs-event-bus/blob/eb1a8dc3a6e9b5de44e596e57c6ecca9cbfc8ffe/doc/design.zh_CN.md)
 
 #![deny(missing_docs)]
 pub use error::CapabilityError;
