@@ -11,6 +11,7 @@ mod local_threads_support;
 
 use std::any::TypeId;
 use std::env;
+#[cfg(target_os = "linux")]
 use std::fs;
 use std::future::Future;
 use std::hint::black_box;
