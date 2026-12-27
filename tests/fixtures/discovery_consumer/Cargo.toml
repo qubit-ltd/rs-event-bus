@@ -8,5 +8,5 @@ publish = false
 
 [dependencies]
 discovery-provider-fixture = { path = "../discovery_provider" }
-qubit-event-bus = { version = "^0.21", features = ["discovery"] , path = "../../../" }
-qubit-spi = "^0.14"
+qubit-event-bus = { features = ["discovery"] , path = "../../..", version = "^0.21" }
+qubit-spi = "^0.15"

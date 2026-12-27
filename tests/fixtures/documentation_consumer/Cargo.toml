@@ -7,11 +7,11 @@ publish = false
 [workspace]
 
 [dev-dependencies]
-qubit-atomic = { version = "^0.19", path = "../../../../rs-atomic" }
+qubit-atomic = { version = "^0.19" }
 
 [dependencies]
-qubit-event-bus = { version = "^0.21", path = "../../../" }
-qubit-retry = "^0.26"
-qubit-id = "^0.7"
-qubit-spi = "^0.14"
+qubit-event-bus = { path = "../../..", version = "^0.21" }
+qubit-retry = "^0.27"
+qubit-id = { version = "^0.8", path = "../../../../rs-id" }
+qubit-spi = "^0.15"
 tokio = { version = "1.53", features = ["rt", "macros", "sync", "time"] }
