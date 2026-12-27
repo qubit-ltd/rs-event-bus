@@ -10,7 +10,9 @@
 mod support;
 
 use std::any::TypeId;
+#[cfg(target_os = "linux")]
 use std::env;
+#[cfg(target_os = "linux")]
 use std::fs;
 use std::future::Future;
 use std::num::NonZeroU32;
