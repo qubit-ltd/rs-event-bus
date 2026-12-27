@@ -184,7 +184,7 @@ fn test_async_close_wakes_shutdown_and_unregisters_before_payload_drop_panics() 
     let waker = Waker::from(wake_counter.clone());
     let (message, dropped) = message();
     assert!(matches!(poll(spi.publish(message), Waker::noop()), Poll::Ready(Ok(_))));
-    let mut shutdown = Box::pin(spi.shutdown(ShutdownMode::Graceful { timeout: Duration::MAX }));
+    let mut shutdown = std::pin::pin!(spi.shutdown(ShutdownMode::Graceful { timeout: Duration::MAX }));
     assert!(shutdown.as_mut().poll(&mut Context::from_waker(&waker)).is_pending());
 
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| poll(receiver.close(), &waker)));
@@ -320,7 +320,7 @@ fn test_async_drop_fallback_wakes_shutdown_before_payload_drop_panics() {
     assert!(matches!(poll(spi.publish(message), Waker::noop()), Poll::Ready(Ok(_))));
     let wake_counter = Arc::new(WakeCounter(AtomicUsize::new(0)));
     let waker = Waker::from(wake_counter.clone());
-    let mut shutdown = Box::pin(spi.shutdown(ShutdownMode::Graceful { timeout: Duration::MAX }));
+    let mut shutdown = std::pin::pin!(spi.shutdown(ShutdownMode::Graceful { timeout: Duration::MAX }));
     assert!(shutdown.as_mut().poll(&mut Context::from_waker(&waker)).is_pending());
 
     assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(receiver))).is_err());
@@ -500,7 +500,7 @@ fn run_batch_case(case: String) {
             let waker = Waker::from(wake_counter.clone());
             match case.as_str() {
                 "async_close" => {
-                    let mut shutdown = Box::pin(spi.shutdown(ShutdownMode::Graceful { timeout: Duration::MAX }));
+                    let mut shutdown = std::pin::pin!(spi.shutdown(ShutdownMode::Graceful { timeout: Duration::MAX }));
                     assert!(shutdown.as_mut().poll(&mut Context::from_waker(&waker)).is_pending());
                     let result =
                         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| poll(receiver.close(), &waker)));
@@ -516,7 +516,7 @@ fn run_batch_case(case: String) {
                     );
                 }
                 "async_drop" => {
-                    let mut shutdown = Box::pin(spi.shutdown(ShutdownMode::Graceful { timeout: Duration::MAX }));
+                    let mut shutdown = std::pin::pin!(spi.shutdown(ShutdownMode::Graceful { timeout: Duration::MAX }));
                     assert!(shutdown.as_mut().poll(&mut Context::from_waker(&waker)).is_pending());
                     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(receiver)));
                     assert!(result.is_err(), "first Drop destructor panic propagates");

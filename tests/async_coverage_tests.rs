@@ -1083,7 +1083,7 @@ impl DropShutdownProbe {
         let Some(bus) = self.bus.lock().expect("probe bus mutex").take() else {
             return;
         };
-        let mut shutdown = Box::pin(bus.shutdown(ShutdownMode::Immediate));
+        let mut shutdown = std::pin::pin!(bus.shutdown(ShutdownMode::Immediate));
         let result = match poll_once(shutdown.as_mut()) {
             Poll::Pending => "pending",
             Poll::Ready(Err(ShutdownError::Lifecycle(LifecycleError::WouldDeadlock { .. }))) => "would_deadlock",
@@ -2041,7 +2041,7 @@ fn test_graceful_shutdown_timeout_is_reported_and_immediate_shutdown_can_resume(
     assert!(handler_started.load());
 
     let timeout = Duration::from_secs(5);
-    let mut graceful = Box::pin(bus.shutdown(ShutdownMode::Graceful { timeout }));
+    let mut graceful = std::pin::pin!(bus.shutdown(ShutdownMode::Graceful { timeout }));
     assert!(matches!(poll_once(graceful.as_mut()), Poll::Pending));
     assert!(clock.wait_for_waiters(1, Duration::from_secs(1)));
     clock

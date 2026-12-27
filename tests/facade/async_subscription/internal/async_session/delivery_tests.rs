@@ -34,7 +34,7 @@ fn test_delivery_preserves_decoded_payload_and_transport_headers() {
         block_on(bus.subscribe(SubscribeRequest::new("delivery-mirror", topic.clone()).expect("request")))
             .expect("subscription");
     let (delivered_tx, delivered_rx) = mpsc::channel();
-    let mut runner = Box::pin(subscription.run(move |delivery| {
+    let mut runner = std::pin::pin!(subscription.run(move |delivery| {
         let delivered_tx = delivered_tx.clone();
         async move {
             delivered_tx
@@ -76,7 +76,7 @@ fn test_delivery_preserves_decoded_payload_and_transport_headers() {
 
     let waker = Waker::noop();
     let mut context = Context::from_waker(waker);
-    let mut shutdown = Box::pin(bus.shutdown(ShutdownMode::Immediate));
+    let mut shutdown = std::pin::pin!(bus.shutdown(ShutdownMode::Immediate));
     for _ in 0..32 {
         let runner_result = runner.as_mut().poll(&mut context);
         let shutdown_result = shutdown.as_mut().poll(&mut context);

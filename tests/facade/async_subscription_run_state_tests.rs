@@ -67,13 +67,13 @@ fn test_paused_run_can_resume_and_shutdown_stops_it() {
     let (bus, _fake) = setup();
     let subscription = subscribe(&bus);
     {
-        let mut run = Box::pin(pending_run(&subscription));
+        let mut run = std::pin::pin!(pending_run(&subscription));
         assert!(matches!(poll_once(run.as_mut()), Poll::Pending));
         assert_eq!(subscription.run_state(), AsyncSubscriptionRunState::Running);
     }
     assert_eq!(subscription.run_state(), AsyncSubscriptionRunState::Paused);
     {
-        let mut run = Box::pin(pending_run(&subscription));
+        let mut run = std::pin::pin!(pending_run(&subscription));
         assert!(matches!(poll_once(run.as_mut()), Poll::Pending));
         assert_eq!(subscription.run_state(), AsyncSubscriptionRunState::Running);
     }

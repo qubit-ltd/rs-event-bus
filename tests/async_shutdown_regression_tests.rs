@@ -90,7 +90,7 @@ struct WakerReentryProbe {
 impl WakerReentryProbe {
     fn invoke(&self) {
         self.callbacks.seq_cst().fetch_add(1);
-        let mut nested = Box::pin(self.bus.shutdown(ShutdownMode::Immediate));
+        let mut nested = std::pin::pin!(self.bus.shutdown(ShutdownMode::Immediate));
         let result = nested
             .as_mut()
             .poll(&mut Context::from_waker(Waker::noop()))
@@ -194,7 +194,7 @@ impl MonotonicClock for ReenterOnSampleClock {
                 .advance(self.elapsed_before_provider_sample)
                 .expect("advance clock during reentrant sample");
             let bus = self.bus.lock().expect("bus lock").clone().expect("bus installed");
-            let mut reentrant = Box::pin(bus.shutdown(ShutdownMode::Immediate));
+            let mut reentrant = std::pin::pin!(bus.shutdown(ShutdownMode::Immediate));
             let result = reentrant
                 .as_mut()
                 .poll(&mut Context::from_waker(Waker::noop()))
@@ -229,7 +229,7 @@ impl Timer for ReenterOnAtTimer {
     fn at(&self, deadline: MonotonicInstant) -> Result<TimerFuture, TimeError> {
         if !self.reentered.seq_cst().swap(true) {
             let bus = self.bus.lock().expect("bus lock").clone().expect("bus installed");
-            let mut reentrant = Box::pin(bus.shutdown(ShutdownMode::Immediate));
+            let mut reentrant = std::pin::pin!(bus.shutdown(ShutdownMode::Immediate));
             let result = reentrant
                 .as_mut()
                 .poll(&mut Context::from_waker(Waker::noop()))
@@ -252,7 +252,7 @@ impl Timer for ReenterOnPollTimer {
         Ok(Box::pin(std::future::poll_fn(move |cx| {
             if observed.lock().expect("observation lock").is_none() {
                 let bus = bus.lock().expect("bus lock").clone().expect("bus installed");
-                let mut reentrant = Box::pin(bus.shutdown(ShutdownMode::Immediate));
+                let mut reentrant = std::pin::pin!(bus.shutdown(ShutdownMode::Immediate));
                 let result = reentrant.as_mut().poll(cx).map(|result| result.map(|_| ()));
                 *observed.lock().expect("observation lock") = Some(result);
             }
@@ -288,7 +288,7 @@ impl Drop for ReenterOnDropTimerFuture {
         let Some(bus) = self.bus.lock().expect("bus lock").clone() else {
             return;
         };
-        let mut reentrant = Box::pin(bus.shutdown(ShutdownMode::Immediate));
+        let mut reentrant = std::pin::pin!(bus.shutdown(ShutdownMode::Immediate));
         let result = reentrant
             .as_mut()
             .poll(&mut Context::from_waker(Waker::noop()))
@@ -417,7 +417,7 @@ fn test_graceful_first_deadline_sample_reenters_without_self_wait() {
     .expect("facade");
     *bus_slot.lock().expect("bus lock") = Some(bus.clone());
 
-    let mut graceful = Box::pin(bus.shutdown(ShutdownMode::Graceful {
+    let mut graceful = std::pin::pin!(bus.shutdown(ShutdownMode::Graceful {
         timeout: Duration::from_secs(1),
     }));
     let outer = graceful.as_mut().poll(&mut Context::from_waker(Waker::noop()));
@@ -458,7 +458,7 @@ fn test_graceful_timer_at_reentry_completes_without_self_wait() {
     .expect("facade");
     *bus_slot.lock().expect("bus lock") = Some(bus.clone());
 
-    let mut graceful = Box::pin(bus.shutdown(ShutdownMode::Graceful {
+    let mut graceful = std::pin::pin!(bus.shutdown(ShutdownMode::Graceful {
         timeout: Duration::from_secs(1),
     }));
     let outer = graceful.as_mut().poll(&mut Context::from_waker(Waker::noop()));
@@ -548,7 +548,7 @@ impl Wake for ReenterOnWake {
         let Some(bus) = self.bus.lock().expect("bus lock").clone() else {
             return;
         };
-        let mut nested = Box::pin(bus.shutdown(ShutdownMode::Immediate));
+        let mut nested = std::pin::pin!(bus.shutdown(ShutdownMode::Immediate));
         let result = nested
             .as_mut()
             .poll(&mut Context::from_waker(Waker::noop()))
@@ -562,7 +562,7 @@ impl Wake for ReenterOnWake {
             .and_then(Weak::upgrade);
         if let Some(subscription) = subscription {
             let handler_calls = self.handler_calls.clone();
-            let mut nested = Box::pin(subscription.run(move |_| {
+            let mut nested = std::pin::pin!(subscription.run(move |_| {
                 handler_calls.seq_cst().fetch_add(1);
                 async { Ok::<(), qubit_event_bus::DeliveryError>(()) }
             }));
@@ -660,7 +660,7 @@ fn run_provider_wait_waker_probe(edge: CallbackEdge, replace: bool, cancel: bool
         assert!(first_poll.is_pending(), "leader remains gated by provider shutdown");
     }
     assert_eq!(1, provider.calls.lock().expect("calls").len());
-    let mut immediate = Box::pin(bus.shutdown(ShutdownMode::Immediate));
+    let mut immediate = std::pin::pin!(bus.shutdown(ShutdownMode::Immediate));
     let _ = immediate.as_mut().poll(&mut Context::from_waker(Waker::noop()));
     assert!(
         graceful
@@ -703,7 +703,7 @@ fn run_tracker_wait_waker_probe(edge: CallbackEdge, replace: bool, cancel: bool)
     });
     let bus =
         AsyncEventBus::from_spi(ProviderId::new("tracker-waker-gate").expect("provider ID"), provider).expect("facade");
-    let mut publish = Box::pin(
+    let mut publish = std::pin::pin!(
         bus.publish(PublishRequest::new(Topic::<u32>::new("tracker-waker-gate").expect("topic"), 7).expect("request")),
     );
     assert!(
@@ -812,7 +812,7 @@ fn test_tracker_static_wait_cancel_drop_is_scoped() {
 
 fn run_upgrade_wait_waker_probe(edge: CallbackEdge, replace: bool, cancel: bool) {
     let (bus, provider) = provider_shutdown_bus();
-    let mut leader = Box::pin(bus.shutdown(ShutdownMode::Graceful {
+    let mut leader = std::pin::pin!(bus.shutdown(ShutdownMode::Graceful {
         timeout: Duration::from_secs(30),
     }));
     assert!(
@@ -962,7 +962,7 @@ fn test_immediate_shutdown_escalates_active_graceful_provider_call() {
     .expect("facade");
     let counter = Arc::new(WakeCounter(AtomicUsize::new(0)));
     let waker = Waker::from(counter.clone());
-    let mut graceful = Box::pin(bus.shutdown(ShutdownMode::Graceful {
+    let mut graceful = std::pin::pin!(bus.shutdown(ShutdownMode::Graceful {
         timeout: Duration::from_secs(30),
     }));
     assert!(
@@ -977,7 +977,7 @@ fn test_immediate_shutdown_escalates_active_graceful_provider_call() {
         "the provider should receive the initial graceful shutdown request",
     );
 
-    let mut immediate = Box::pin(bus.shutdown(ShutdownMode::Immediate));
+    let mut immediate = std::pin::pin!(bus.shutdown(ShutdownMode::Immediate));
     assert!(
         immediate
             .as_mut()
@@ -1032,7 +1032,7 @@ fn test_immediate_escalation_wake_rejects_same_bus_shutdown() {
         used: qubit_atomic::atomic::primitive::AtomicBool::new(false),
     }));
 
-    let mut graceful = Box::pin(bus.shutdown(ShutdownMode::Graceful {
+    let mut graceful = std::pin::pin!(bus.shutdown(ShutdownMode::Graceful {
         timeout: Duration::from_secs(30),
     }));
     assert!(graceful.as_mut().poll(&mut Context::from_waker(&waker)).is_pending());
@@ -1043,7 +1043,7 @@ fn test_immediate_escalation_wake_rejects_same_bus_shutdown() {
         *provider.calls.lock().unwrap()
     );
 
-    let mut immediate = Box::pin(bus.shutdown(ShutdownMode::Immediate));
+    let mut immediate = std::pin::pin!(bus.shutdown(ShutdownMode::Immediate));
     assert!(
         immediate
             .as_mut()
@@ -1109,7 +1109,7 @@ fn test_subscription_stop_wake_rejects_same_bus_shutdown() {
         used: qubit_atomic::atomic::primitive::AtomicBool::new(false),
     });
     let waker = Waker::from(reenter.clone());
-    let mut runner = Box::pin(subscription.run(|_| async { Ok(()) }));
+    let mut runner = std::pin::pin!(subscription.run(|_| async { Ok(()) }));
     assert!(runner.as_mut().poll(&mut Context::from_waker(&waker)).is_pending());
 
     // Ignore initialization wakes, then let shutdown's stop signal invoke this
@@ -1118,7 +1118,7 @@ fn test_subscription_stop_wake_rejects_same_bus_shutdown() {
     *bus_slot.lock().expect("bus slot") = Some(bus.clone());
     *subscription_slot.lock().expect("subscription slot") = Some(Arc::downgrade(&subscription));
 
-    let mut shutdown = Box::pin(bus.shutdown(ShutdownMode::Immediate));
+    let mut shutdown = std::pin::pin!(bus.shutdown(ShutdownMode::Immediate));
     assert!(
         shutdown
             .as_mut()
@@ -1180,7 +1180,7 @@ fn test_cancelled_run_lease_return_wake_rejects_same_bus_shutdown() {
     let mut run = Box::pin(subscription.run(|_| async { Ok(()) }));
     assert!(run.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending());
 
-    let mut shutdown = Box::pin(bus.shutdown(ShutdownMode::Immediate));
+    let mut shutdown = std::pin::pin!(bus.shutdown(ShutdownMode::Immediate));
     assert!(
         shutdown
             .as_mut()
@@ -1291,7 +1291,7 @@ fn test_dropping_subscription_during_shutdown_takeover_rejects_same_bus_shutdown
         used: AtomicBool::new(false),
     });
     let waker = Waker::from(reenter.clone());
-    let mut shutdown = Box::pin(bus.shutdown(ShutdownMode::Immediate));
+    let mut shutdown = std::pin::pin!(bus.shutdown(ShutdownMode::Immediate));
     assert!(shutdown.as_mut().poll(&mut Context::from_waker(&waker)).is_pending());
     assert!(
         handler_polls.load_seq_cst() >= 2,
@@ -1832,7 +1832,7 @@ fn test_publish_completion_wake_rejects_same_bus_shutdown() {
     });
     let waker = Waker::from(reenter.clone());
     let topic = Topic::<u32>::new("publish-finish-wake").expect("topic");
-    let mut publish = Box::pin(bus.publish(PublishRequest::new(topic, 7).expect("request")));
+    let mut publish = std::pin::pin!(bus.publish(PublishRequest::new(topic, 7).expect("request")));
     assert!(
         publish
             .as_mut()
@@ -1841,7 +1841,7 @@ fn test_publish_completion_wake_rejects_same_bus_shutdown() {
     );
     assert!(publish_waker.lock().expect("publish waker").is_some());
 
-    let mut shutdown = Box::pin(bus.shutdown(ShutdownMode::Immediate));
+    let mut shutdown = std::pin::pin!(bus.shutdown(ShutdownMode::Immediate));
     assert!(shutdown.as_mut().poll(&mut Context::from_waker(&waker)).is_pending());
     assert_eq!(shutdown_calls.load_seq_cst(), 0, "leader must wait for active publish");
 
@@ -1929,7 +1929,7 @@ impl Drop for ReenterOnDrop {
     fn drop(&mut self) {
         let bus = self.bus.lock().expect("bus slot").as_ref().cloned();
         let Some(bus) = bus else { return };
-        let mut nested = Box::pin(bus.shutdown(ShutdownMode::Immediate));
+        let mut nested = std::pin::pin!(bus.shutdown(ShutdownMode::Immediate));
         let result = nested.as_mut().poll(&mut Context::from_waker(Waker::noop()));
         self.rejected.store_seq_cst(matches!(
             result,
@@ -2019,7 +2019,7 @@ fn test_graceful_timeout_cancelled_spi_future_drop_rejects_same_bus_shutdown() {
     let rejected = Arc::new(qubit_atomic::atomic::primitive::AtomicBool::new(false));
     let bus = drop_reenter_bus(slot, rejected.clone(), &clock);
     let timeout = Duration::from_nanos(17);
-    let mut graceful = Box::pin(bus.shutdown(ShutdownMode::Graceful { timeout }));
+    let mut graceful = std::pin::pin!(bus.shutdown(ShutdownMode::Graceful { timeout }));
     assert!(
         graceful
             .as_mut()
@@ -2046,11 +2046,11 @@ fn test_immediate_upgrade_cancelled_spi_future_drop_rejects_same_bus_shutdown() 
     let rejected = Arc::new(qubit_atomic::atomic::primitive::AtomicBool::new(false));
     let bus = drop_reenter_bus(slot, rejected.clone(), &clock);
     let waker = Waker::noop();
-    let mut graceful = Box::pin(bus.shutdown(ShutdownMode::Graceful {
+    let mut graceful = std::pin::pin!(bus.shutdown(ShutdownMode::Graceful {
         timeout: Duration::from_secs(30),
     }));
     assert!(graceful.as_mut().poll(&mut Context::from_waker(waker)).is_pending());
-    let mut immediate = Box::pin(bus.shutdown(ShutdownMode::Immediate));
+    let mut immediate = std::pin::pin!(bus.shutdown(ShutdownMode::Immediate));
     assert!(immediate.as_mut().poll(&mut Context::from_waker(waker)).is_pending());
 
     let mut graceful_result = None;
@@ -2182,7 +2182,7 @@ impl Drop for ReenterOnCloseDrop {
     fn drop(&mut self) {
         let bus = self.bus.lock().expect("bus slot").as_ref().cloned();
         let Some(bus) = bus else { return };
-        let mut nested = Box::pin(bus.shutdown(ShutdownMode::Immediate));
+        let mut nested = std::pin::pin!(bus.shutdown(ShutdownMode::Immediate));
         let result = nested.as_mut().poll(&mut Context::from_waker(Waker::noop()));
         self.rejected.store_seq_cst(matches!(
             result,
@@ -2198,7 +2198,7 @@ impl Drop for ReenterOnCloseDrop {
             .and_then(Weak::upgrade);
         if let Some(subscription) = subscription {
             let nested_handler_calls = self.handler_calls.clone();
-            let mut nested = Box::pin(subscription.run(move |_| {
+            let mut nested = std::pin::pin!(subscription.run(move |_| {
                 nested_handler_calls.seq_cst().fetch_add(1);
                 async { Ok::<(), qubit_event_bus::DeliveryError>(()) }
             }));
@@ -2244,7 +2244,7 @@ fn test_receiver_close_cancelled_by_graceful_timeout_drop_rejects_same_bus_shutd
     *subscription_slot.lock().expect("subscription slot") = Some(Arc::downgrade(&subscription));
 
     let timeout = Duration::from_nanos(23);
-    let mut graceful = Box::pin(bus.shutdown(ShutdownMode::Graceful { timeout }));
+    let mut graceful = std::pin::pin!(bus.shutdown(ShutdownMode::Graceful { timeout }));
     assert!(
         graceful
             .as_mut()
@@ -2342,7 +2342,7 @@ fn assert_lease_return_reentry(
 #[test]
 fn test_receiver_close_lease_return_wake_rejects_shutdown_on_completion() {
     let fixture = receiver_close_lease_return_fixture("close-lease-complete");
-    let mut shutdown = Box::pin(fixture.bus.shutdown(ShutdownMode::Immediate));
+    let mut shutdown = std::pin::pin!(fixture.bus.shutdown(ShutdownMode::Immediate));
     assert!(
         shutdown
             .as_mut()
@@ -2376,7 +2376,7 @@ fn test_receiver_close_lease_return_wake_rejects_shutdown_on_completion() {
 fn test_receiver_close_lease_return_wake_rejects_shutdown_on_timeout_cancel() {
     let fixture = receiver_close_lease_return_fixture("close-lease-timeout");
     let timeout = Duration::from_secs(1);
-    let mut shutdown = Box::pin(fixture.bus.shutdown(ShutdownMode::Graceful { timeout }));
+    let mut shutdown = std::pin::pin!(fixture.bus.shutdown(ShutdownMode::Graceful { timeout }));
     assert!(
         shutdown
             .as_mut()
@@ -2410,7 +2410,7 @@ fn test_receiver_close_lease_return_wake_rejects_shutdown_on_timeout_cancel() {
 }
 
 fn block_on_shutdown<F: Future>(future: F) -> F::Output {
-    let mut future = Box::pin(future);
+    let mut future = std::pin::pin!(future);
     loop {
         match future.as_mut().poll(&mut Context::from_waker(Waker::noop())) {
             Poll::Ready(output) => return output,
@@ -2431,11 +2431,11 @@ fn test_immediate_shutdown_provider_error_reaches_both_waiters() {
     .expect("facade");
     let counter = Arc::new(WakeCounter(AtomicUsize::new(0)));
     let waker = Waker::from(counter.clone());
-    let mut graceful = Box::pin(bus.shutdown(ShutdownMode::Graceful {
+    let mut graceful = std::pin::pin!(bus.shutdown(ShutdownMode::Graceful {
         timeout: Duration::from_secs(30),
     }));
     assert!(graceful.as_mut().poll(&mut Context::from_waker(&waker)).is_pending());
-    let mut immediate = Box::pin(bus.shutdown(ShutdownMode::Immediate));
+    let mut immediate = std::pin::pin!(bus.shutdown(ShutdownMode::Immediate));
     assert!(immediate.as_mut().poll(&mut Context::from_waker(&waker)).is_pending());
 
     for result in [

@@ -210,7 +210,7 @@ fn test_pending_observers_cancel_independently_and_timeout_preserves_ticket() {
     assert!(matches!(poll(observer.as_mut(), &waker), Poll::Ready(Ok(_))));
     drop(observer);
     let report = ticket.wait(Some(LIMIT)).expect("repeated sync wait");
-    let mut again = Box::pin(ticket.wait_async());
+    let mut again = std::pin::pin!(ticket.wait_async());
     assert!(matches!(poll(again.as_mut(), &waker), Poll::Ready(Ok(value)) if value == report));
 }
 
@@ -242,11 +242,11 @@ fn test_finish_before_first_poll_and_closed_ready_ticket() {
     let bus = EventBus::local(LocalEventBusConfig::default()).expect("local bus");
     let ticket = bus.request_shutdown(ShutdownMode::Immediate).expect("ticket");
     let report = ticket.wait(Some(LIMIT)).expect("completed");
-    let mut future = Box::pin(ticket.wait_async());
+    let mut future = std::pin::pin!(ticket.wait_async());
     assert!(matches!(poll(future.as_mut(), Waker::noop()), Poll::Ready(Ok(value)) if value == report));
     let ready = bus.request_shutdown(ShutdownMode::Immediate).expect("ready ticket");
     assert_eq!(ready.wait(Some(Duration::ZERO)).expect("cached"), report);
-    let mut future = Box::pin(ready.wait_async());
+    let mut future = std::pin::pin!(ready.wait_async());
     assert!(matches!(poll(future.as_mut(), Waker::noop()), Poll::Ready(Ok(value)) if value == report));
 }
 
@@ -368,7 +368,7 @@ fn test_pending_async_wait_repolled_from_handler_is_rejected_and_ticket_remains_
 
     assert!(rejected_rx.recv_timeout(LIMIT).expect("nested poll completes"));
     let report = ticket.wait(Some(LIMIT)).expect("external wait observes completion");
-    let mut fresh = Box::pin(ticket.wait_async());
+    let mut fresh = std::pin::pin!(ticket.wait_async());
     assert!(matches!(poll(fresh.as_mut(), Waker::noop()), Poll::Ready(Ok(actual)) if actual == report));
 }
 
@@ -553,7 +553,7 @@ fn test_async_wait_from_other_bus_handler_can_observe_completed_ticket() {
         .subscribe(
             SubscribeRequest::new("other-bus", topic.clone()).expect("request"),
             move |_| {
-                let mut future = Box::pin(ticket.wait_async());
+                let mut future = std::pin::pin!(ticket.wait_async());
                 let observed = matches!(
                     poll(future.as_mut(), Waker::noop()),
                     Poll::Ready(Ok(ref actual)) if *actual == report

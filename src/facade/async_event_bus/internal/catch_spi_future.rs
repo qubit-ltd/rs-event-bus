@@ -427,7 +427,7 @@ mod tests {
     }
 
     fn futures_lite_block_on<F: Future>(future: F) -> F::Output {
-        let mut future = Box::pin(future);
+        let mut future = std::pin::pin!(future);
         let mut context = Context::from_waker(std::task::Waker::noop());
         match Future::poll(future.as_mut(), &mut context) {
             Poll::Ready(output) => output,

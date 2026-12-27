@@ -455,13 +455,13 @@ mod tests {
         let observed_by_waker = observed.clone();
         let nested_bus = bus.clone();
         let waker = Waker::from(Arc::new(RunOnWake(Mutex::new(Some(Box::new(move || {
-            let mut nested = Box::pin(nested_bus.shutdown(ShutdownMode::Immediate));
+            let mut nested = std::pin::pin!(nested_bus.shutdown(ShutdownMode::Immediate));
             let result = poll_once(nested.as_mut());
             *observed_by_waker.lock().expect("observation lock") = Some(result);
         }))))));
         signal.register_waiter(waiter_id, &waker);
 
-        let mut close = Box::pin(subscription.close());
+        let mut close = std::pin::pin!(subscription.close());
         assert!(poll_once(close.as_mut()).is_pending(), "close waits for the held lease");
         let observation = observed.lock().expect("observation lock");
         assert!(

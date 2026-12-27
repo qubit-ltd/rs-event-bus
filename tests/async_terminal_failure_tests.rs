@@ -477,7 +477,7 @@ fn test_resume_diagnostics_reject_reentrant_shutdown() {
             {
                 return;
             }
-            let mut nested = Box::pin(observer_bus.shutdown(qubit_event_bus::spi::ShutdownMode::Immediate));
+            let mut nested = std::pin::pin!(observer_bus.shutdown(qubit_event_bus::spi::ShutdownMode::Immediate));
             let result = nested
                 .as_mut()
                 .poll(&mut std::task::Context::from_waker(std::task::Waker::noop()));

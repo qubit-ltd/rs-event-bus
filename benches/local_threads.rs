@@ -319,7 +319,7 @@ fn sample_async(subscription_count: usize) -> Sample {
         };
     }
     let close_started = Instant::now();
-    let mut shutdown = Box::pin(bus.shutdown(ShutdownMode::Immediate));
+    let mut shutdown = std::pin::pin!(bus.shutdown(ShutdownMode::Immediate));
     let mut shutdown_done = false;
     let mut status = "success";
     let mut completed = vec![false; runners.len()];

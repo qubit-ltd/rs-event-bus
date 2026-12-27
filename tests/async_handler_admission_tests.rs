@@ -72,7 +72,7 @@ impl Wake for WaitDropProbe {
 
 impl Drop for WaitDropProbe {
     fn drop(&mut self) {
-        let mut nested = Box::pin(self.bus.wait_for_received_deliveries(&self.topic, None));
+        let mut nested = std::pin::pin!(self.bus.wait_for_received_deliveries(&self.topic, None));
         let result = nested.as_mut().poll(&mut Context::from_waker(Waker::noop()));
         *self.observed.lock().expect("drop probe observation") = Some(result);
     }
@@ -120,7 +120,7 @@ impl Drop for WaitDropTimerFuture {
         let Some(bus) = self.bus.lock().expect("timer bus slot").clone() else {
             return;
         };
-        let mut nested = Box::pin(bus.wait_for_received_deliveries(&self.topic, None));
+        let mut nested = std::pin::pin!(bus.wait_for_received_deliveries(&self.topic, None));
         let result = nested.as_mut().poll(&mut Context::from_waker(Waker::noop()));
         *self.observed.lock().expect("timer drop observation") = Some(result);
     }

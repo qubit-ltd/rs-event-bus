@@ -49,7 +49,7 @@ fn poll_once<F: Future>(future: Pin<&mut F>, waker: &Waker) -> Poll<F::Output> {
 ///
 /// Panics when the operation unexpectedly remains pending on its first poll.
 fn ready<F: Future>(future: F) -> F::Output {
-    let mut future = Box::pin(future);
+    let mut future = std::pin::pin!(future);
     match poll_once(future.as_mut(), Waker::noop()) {
         Poll::Ready(value) => value,
         Poll::Pending => panic!("expected local operation to complete on first poll"),
@@ -68,7 +68,7 @@ struct ShutdownOnDrop(Arc<AsyncEventBus>, Arc<AtomicBool>);
 
 impl Drop for ShutdownOnDrop {
     fn drop(&mut self) {
-        let mut shutdown = Box::pin(self.0.shutdown(ShutdownMode::Immediate));
+        let mut shutdown = std::pin::pin!(self.0.shutdown(ShutdownMode::Immediate));
         self.1.store_seq_cst(matches!(
             poll_once(shutdown.as_mut(), Waker::noop()),
             Poll::Ready(Err(ShutdownError::Lifecycle(LifecycleError::WouldDeadlock {
@@ -132,16 +132,18 @@ fn test_close_drains_all_started_handlers() {
     drop(run);
 
     gates[0].store_seq_cst(true);
-    let mut close = Box::pin(subscription.close());
-    assert!(poll_once(close.as_mut(), Waker::noop()).is_pending());
-    assert_eq!(1, finished.load_seq_cst());
-    drop(close);
+    {
+        let mut close = std::pin::pin!(subscription.close());
+        assert!(poll_once(close.as_mut(), Waker::noop()).is_pending());
+        assert_eq!(1, finished.load_seq_cst());
+    }
 
-    let mut close = Box::pin(subscription.close());
+    let mut close = std::pin::pin!(subscription.close());
     assert!(poll_once(close.as_mut(), Waker::noop()).is_pending());
-    let mut shutdown = Box::pin(bus.shutdown(ShutdownMode::Immediate));
-    assert!(poll_once(shutdown.as_mut(), Waker::noop()).is_pending());
-    drop(shutdown);
+    {
+        let mut shutdown = std::pin::pin!(bus.shutdown(ShutdownMode::Immediate));
+        assert!(poll_once(shutdown.as_mut(), Waker::noop()).is_pending());
+    }
 
     gates[1].store_seq_cst(true);
     assert!(poll_once(close.as_mut(), Waker::noop()).is_ready());
@@ -707,12 +709,12 @@ fn test_running_close_and_shutdown_share_receiver_close() {
     let mut subscription = ready(bus.subscribe(SubscribeRequest::new("close-shutdown-race", topic).expect("request")))
         .expect("subscription");
 
-    let mut close = Box::pin(subscription.close());
+    let mut close = std::pin::pin!(subscription.close());
     assert!(poll_once(close.as_mut(), Waker::noop()).is_pending());
     assert_eq!(1, provider.close_call_count());
     assert_eq!(1, provider.max_concurrent_close_calls());
 
-    let mut shutdown = Box::pin(bus.shutdown(ShutdownMode::Immediate));
+    let mut shutdown = std::pin::pin!(bus.shutdown(ShutdownMode::Immediate));
     assert!(poll_once(shutdown.as_mut(), Waker::noop()).is_pending());
     assert_eq!(1, provider.close_call_count());
     assert_eq!(1, provider.max_concurrent_close_calls());

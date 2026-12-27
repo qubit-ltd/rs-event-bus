@@ -427,7 +427,7 @@ mod tests {
         };
         let calls = Cell::new(0);
         let seen_unknown = Arc::new(AtomicBool::new(false));
-        let mut future = Box::pin(retry.run(|| {
+        let mut future = std::pin::pin!(retry.run(|| {
             publish_attempt(
                 async {
                     calls.set(calls.get() + 1);

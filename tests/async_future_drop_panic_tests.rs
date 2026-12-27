@@ -115,7 +115,7 @@ impl Future for PendingSubscribeDropPanic {
 impl Drop for PendingSubscribeDropPanic {
     fn drop(&mut self) {
         let bus = self.0.bus.lock().unwrap().as_ref().unwrap().clone();
-        let result = match Box::pin(bus.shutdown(ShutdownMode::Immediate))
+        let result = match std::pin::pin!(bus.shutdown(ShutdownMode::Immediate))
             .as_mut()
             .poll(&mut Context::from_waker(std::task::Waker::noop()))
         {
@@ -544,7 +544,7 @@ fn test_pending_async_spi_cleanup_drop_panic_preserves_shutdown_progress() {
     let topic = Topic::<u32>::new("close-timeout-drop-panic").expect("topic");
     let _subscription = block_on(bus.subscribe(SubscribeRequest::new("close-timeout-drop-panic", topic).unwrap()));
     let timeout = Duration::from_nanos(19);
-    let mut shutdown = Box::pin(bus.shutdown(ShutdownMode::Graceful { timeout }));
+    let mut shutdown = std::pin::pin!(bus.shutdown(ShutdownMode::Graceful { timeout }));
     assert!(shutdown.as_mut().poll(&mut Context::from_waker(waker)).is_pending());
     clock.advance(timeout).expect("advance receiver close timeout");
     assert!(matches!(
@@ -559,7 +559,7 @@ fn test_pending_async_spi_cleanup_drop_panic_preserves_shutdown_progress() {
     let clock = ManualMonotonicClock::new();
     let (bus, shutdown_drops, _) = pending_cleanup_drop_panic_bus("shutdown-timeout-drop-panic", &clock, true, false);
     let timeout = Duration::from_nanos(23);
-    let mut shutdown = Box::pin(bus.shutdown(ShutdownMode::Graceful { timeout }));
+    let mut shutdown = std::pin::pin!(bus.shutdown(ShutdownMode::Graceful { timeout }));
     assert!(shutdown.as_mut().poll(&mut Context::from_waker(waker)).is_pending());
     clock.advance(timeout).expect("advance provider shutdown timeout");
     assert!(matches!(
@@ -573,11 +573,11 @@ fn test_pending_async_spi_cleanup_drop_panic_preserves_shutdown_progress() {
 
     let clock = ManualMonotonicClock::new();
     let (bus, shutdown_drops, _) = pending_cleanup_drop_panic_bus("shutdown-upgrade-drop-panic", &clock, true, false);
-    let mut graceful = Box::pin(bus.shutdown(ShutdownMode::Graceful {
+    let mut graceful = std::pin::pin!(bus.shutdown(ShutdownMode::Graceful {
         timeout: Duration::from_secs(30),
     }));
     assert!(graceful.as_mut().poll(&mut Context::from_waker(waker)).is_pending());
-    let mut immediate = Box::pin(bus.shutdown(ShutdownMode::Immediate));
+    let mut immediate = std::pin::pin!(bus.shutdown(ShutdownMode::Immediate));
     assert!(immediate.as_mut().poll(&mut Context::from_waker(waker)).is_pending());
     let mut graceful_result = None;
     let mut immediate_result = None;
@@ -1200,7 +1200,7 @@ struct ReentryProbe {
 impl ReentryProbe {
     fn trigger(&self) {
         let bus = self.bus.lock().unwrap().as_ref().unwrap().clone();
-        let result = match Box::pin(bus.shutdown(ShutdownMode::Immediate))
+        let result = match std::pin::pin!(bus.shutdown(ShutdownMode::Immediate))
             .as_mut()
             .poll(&mut Context::from_waker(std::task::Waker::noop()))
         {

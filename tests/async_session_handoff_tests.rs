@@ -186,7 +186,7 @@ unsafe fn drop_reentry_waker(data: *const ()) {
     // SAFETY: drop consumes this RawWaker's owned Arc reference.
     let state = unsafe { Arc::<ReentryWakerState>::from_raw(data.cast()) };
     if !state.fired.swap(true) {
-        let mut run = Box::pin(state.subscription.run(|_| async { Ok::<(), DeliveryError>(()) }));
+        let mut run = std::pin::pin!(state.subscription.run(|_| async { Ok::<(), DeliveryError>(()) }));
         let result = match poll_once(run.as_mut()) {
             Poll::Pending => ReentryResult::Pending,
             Poll::Ready(Err(qubit_event_bus::ReceiveError::WouldDeadlock)) => ReentryResult::WouldDeadlock,

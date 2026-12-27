@@ -92,7 +92,7 @@ fn test_permanent_settlement_stops_after_one_attempt() {
     .expect("test subscription must be accepted");
     spi.fail_all_settles();
     spi.enqueue(inbound_message(Some(SettlementToken::new(sub.id(), "token"))));
-    let mut run = Box::pin(sub.run(|_| async { Ok(()) }));
+    let mut run = std::pin::pin!(sub.run(|_| async { Ok(()) }));
     let mut result = Poll::Pending;
     for _ in 0..16 {
         result = poll_once(run.as_mut());
@@ -404,7 +404,7 @@ fn test_natural_closed_drains_received_deliveries() {
     drop(run);
     release_first.store_seq_cst(true);
     let resume_events = handler_events.clone();
-    let mut run = Box::pin(sub.run(move |delivery| {
+    let mut run = std::pin::pin!(sub.run(move |delivery| {
         let payload = *delivery.payload();
         let events = resume_events.clone();
         async move {
@@ -487,7 +487,7 @@ fn test_natural_closed_drains_unordered_deliveries() {
     let handler_gate = gate.clone();
     let events = Arc::new(Mutex::new(Vec::new()));
     let handler_events = events.clone();
-    let mut run = Box::pin(sub.run(move |delivery| {
+    let mut run = std::pin::pin!(sub.run(move |delivery| {
         let payload = *delivery.payload();
         let gate = handler_gate.clone();
         let events = handler_events.clone();
@@ -593,7 +593,7 @@ fn test_natural_closed_preserves_terminal_settlement_failure() {
     let handler_gate = gate.clone();
     let handler_counts = Arc::new((AtomicUsize::new(0), AtomicUsize::new(0)));
     let counts = handler_counts.clone();
-    let mut run = Box::pin(sub.run(move |delivery| {
+    let mut run = std::pin::pin!(sub.run(move |delivery| {
         let value = *delivery.payload();
         let gate = handler_gate.clone();
         let counts = counts.clone();
@@ -700,7 +700,7 @@ fn test_natural_closed_keeps_local_settlement_retry() {
     let handler_gate = gate.clone();
     let handler_counts = Arc::new(AtomicUsize::new(0));
     let counts = handler_counts.clone();
-    let mut run = Box::pin(sub.run(move |delivery| {
+    let mut run = std::pin::pin!(sub.run(move |delivery| {
         let value = *delivery.payload();
         let gate = handler_gate.clone();
         let counts = counts.clone();
@@ -820,7 +820,7 @@ fn test_terminal_receive_failure_preempts_natural_closed_drain() {
     enqueue(&fake, sub.id(), 2, "A");
     let gate = Arc::new(AtomicBool::new(false));
     let handler_gate = gate.clone();
-    let mut run = Box::pin(sub.run(move |delivery| {
+    let mut run = std::pin::pin!(sub.run(move |delivery| {
         let value = *delivery.payload();
         let gate = handler_gate.clone();
         async move {
@@ -998,7 +998,7 @@ fn test_unknown_retryability_stops() {
         .push_back(None);
     let sub = subscribe(&bus, "unknown");
     enqueue(&fake, sub.id(), 1, "A");
-    let mut run = Box::pin(sub.run(|_| async { Ok(()) }));
+    let mut run = std::pin::pin!(sub.run(|_| async { Ok(()) }));
     let mut result = Poll::Pending;
     for _ in 0..16 {
         result = poll_once(run.as_mut());
@@ -1289,7 +1289,7 @@ fn test_cancelled_settlement_replaces_panicking_old_error_after_recording_pause(
         .advance(Duration::from_millis(20))
         .expect("advance cancellation backoff");
 
-    let mut resumed = Box::pin(sub.run(|_| async { panic!("completed handler must not restart") }));
+    let mut resumed = std::pin::pin!(sub.run(|_| async { panic!("completed handler must not restart") }));
     poll_pending(resumed.as_mut());
     let attempts = probe.attempts.lock().expect("attempt log");
     assert_eq!(attempts.len(), 3);
@@ -1311,7 +1311,7 @@ fn test_drop_inflight_attempt_counts_budget_and_backoff_without_stopping_on_paus
     drop(run);
     assert!(sub.terminal_failure().is_none());
     assert_eq!(probe.closes.load_seq_cst(), 0);
-    let mut resumed = Box::pin(sub.run(|_| async { panic!("handler cannot rerun") }));
+    let mut resumed = std::pin::pin!(sub.run(|_| async { panic!("handler cannot rerun") }));
     poll_pending(resumed.as_mut());
     assert_eq!(
         probe
@@ -1398,7 +1398,7 @@ fn test_hot_backlog_does_not_take_handler_slots_and_owned_is_bounded() {
     }
     let seen = Arc::new(Mutex::new(Vec::new()));
     let seen_handler = seen.clone();
-    let mut run = Box::pin(sub.run(move |delivery| {
+    let mut run = std::pin::pin!(sub.run(move |delivery| {
         seen_handler
             .lock()
             .expect("observed delivery log mutex must not be poisoned")
@@ -1427,7 +1427,7 @@ fn test_backoff_keeps_polling_another_started_handler() {
     let done = Arc::new(AtomicUsize::new(0));
     let handler_gate = gate.clone();
     let handler_done = done.clone();
-    let mut run = Box::pin(sub.run(move |delivery| {
+    let mut run = std::pin::pin!(sub.run(move |delivery| {
         let gate = handler_gate.clone();
         let done = handler_done.clone();
         let value = *delivery.payload();
@@ -1471,7 +1471,7 @@ fn test_inflight_settlement_keeps_polling_other_started_handler() {
     let done = Arc::new(AtomicUsize::new(0));
     let handler_gate = gate.clone();
     let handler_done = done.clone();
-    let mut run = Box::pin(sub.run(move |delivery| {
+    let mut run = std::pin::pin!(sub.run(move |delivery| {
         let gate = handler_gate.clone();
         let done = handler_done.clone();
         let value = *delivery.payload();
@@ -1553,7 +1553,7 @@ fn test_ready_subscriptions_rotate_and_scheduler_notifies_other_session() {
     let seen = Arc::new(Mutex::new(Vec::new()));
     let first_seen = seen.clone();
     let second_seen = seen.clone();
-    let mut first_run = Box::pin(first.run(move |delivery| {
+    let mut first_run = std::pin::pin!(first.run(move |delivery| {
         let gate = first_gate.clone();
         first_seen
             .lock()
@@ -1571,7 +1571,7 @@ fn test_ready_subscriptions_rotate_and_scheduler_notifies_other_session() {
             Ok(())
         }
     }));
-    let mut second_run = Box::pin(second.run(move |delivery| {
+    let mut second_run = std::pin::pin!(second.run(move |delivery| {
         second_seen
             .lock()
             .expect("observed delivery log mutex must not be poisoned")
@@ -1614,7 +1614,7 @@ fn test_backoff_deadline_stops_without_extra_attempt() {
         .push_back(Some(true));
     let sub = subscribe(&bus, "deadline");
     enqueue(&fake, sub.id(), 1, "A");
-    let mut run = Box::pin(sub.run(|_| async { Ok(()) }));
+    let mut run = std::pin::pin!(sub.run(|_| async { Ok(()) }));
     poll_pending(run.as_mut());
     clock
         .advance(Duration::from_secs(1))
@@ -1669,7 +1669,7 @@ fn test_terminal_subscription_does_not_stop_other_session() {
     ));
     let called = Arc::new(AtomicUsize::new(0));
     let seen = called.clone();
-    let mut healthy = Box::pin(second.run(move |_| {
+    let mut healthy = std::pin::pin!(second.run(move |_| {
         seen.seq_cst().fetch_add(1);
         async { Ok(()) }
     }));
@@ -1733,7 +1733,7 @@ fn test_decode_rejection_runs_while_handler_capacity_is_full() {
     }
     let calls = Arc::new(AtomicUsize::new(0));
     let seen = calls.clone();
-    let mut run = Box::pin(sub.run(move |_| {
+    let mut run = std::pin::pin!(sub.run(move |_| {
         seen.seq_cst().fetch_add(1);
         async {
             std::future::pending::<()>().await;
@@ -2118,7 +2118,7 @@ fn test_decode_rejection_waits_for_same_key_predecessor_and_blocks_successor() {
         .advance(Duration::from_millis(10))
         .expect("manual retry clock advance must remain in its clock domain");
     let resumed_calls = calls.clone();
-    let mut resumed = Box::pin(sub.run(move |delivery| {
+    let mut resumed = std::pin::pin!(sub.run(move |delivery| {
         resumed_calls
             .lock()
             .expect("handler call log mutex must not be poisoned")

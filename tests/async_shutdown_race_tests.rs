@@ -56,7 +56,7 @@ struct ShutdownOnWake {
 
 impl Wake for ShutdownOnWake {
     fn wake(self: Arc<Self>) {
-        let mut nested = Box::pin(self.bus.shutdown(ShutdownMode::Immediate));
+        let mut nested = std::pin::pin!(self.bus.shutdown(ShutdownMode::Immediate));
         let result = poll_once(nested.as_mut()).map(|result| result.map(|_| ()));
         *self.observed.lock().expect("observation lock") = Some(result);
     }

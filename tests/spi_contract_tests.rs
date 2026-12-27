@@ -434,7 +434,7 @@ fn test_async_settlement_can_retry_same_token_after_future_cancellation() {
     assert!(matches!(poll_once(retry.as_mut()), Poll::Ready(Ok(()))));
     drop(retry);
 
-    let mut conflict = Box::pin(provider.settle(&token, DeliveryDisposition::Reject));
+    let mut conflict = std::pin::pin!(provider.settle(&token, DeliveryDisposition::Reject));
     let result = match poll_once(conflict.as_mut()) {
         Poll::Ready(result) => result,
         Poll::Pending => panic!("conflicting settlement must fail promptly"),

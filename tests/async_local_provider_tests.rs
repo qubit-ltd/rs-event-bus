@@ -1614,7 +1614,7 @@ fn test_manual_clock_controls_finite_receive_deadline() {
         TypeId::of::<u32>(),
     )))
     .expect("subscription must be created");
-    let mut receive = Box::pin(receiver.receive(Duration::from_secs(3_600)));
+    let mut receive = std::pin::pin!(receiver.receive(Duration::from_secs(3_600)));
     assert!(poll_once(receive.as_mut()).is_pending());
     clock.advance(Duration::from_secs(3_599)).expect("clock advances");
     assert!(poll_once(receive.as_mut()).is_pending());
@@ -1749,7 +1749,7 @@ fn test_manual_clock_controls_finite_graceful_shutdown() {
         TransportPayload::Native(Arc::new(7_u32)),
     );
     let _ = block_on(spi.publish(message)).expect("message is admitted");
-    let mut shutdown = Box::pin(spi.shutdown(ShutdownMode::Graceful {
+    let mut shutdown = std::pin::pin!(spi.shutdown(ShutdownMode::Graceful {
         timeout: Duration::from_secs(3_600),
     }));
     assert!(poll_once(shutdown.as_mut()).is_pending());

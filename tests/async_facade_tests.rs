@@ -233,7 +233,7 @@ impl Drop for ShutdownOnDropProbe {
     fn drop(&mut self) {
         self.drops.fetch_add(1);
         *self.metrics_on_drop.lock().unwrap() = Some(self.bus.publish_metrics());
-        let mut shutdown = Box::pin(self.bus.shutdown(ShutdownMode::Immediate));
+        let mut shutdown = std::pin::pin!(self.bus.shutdown(ShutdownMode::Immediate));
         let mut context = Context::from_waker(Waker::noop());
         self.nested_shutdown_was_rejected.store(matches!(
             shutdown.as_mut().poll(&mut context),
@@ -325,7 +325,7 @@ fn test_async_publish_observer_drop_observes_provider_error_before_release() {
     let observer = bus.observe_diagnostics(move |_| {
         let _probe = &probe;
     });
-    let mut publishing = Box::pin(bus.publish(PublishRequest::new(topic(), 11).unwrap()));
+    let mut publishing = std::pin::pin!(bus.publish(PublishRequest::new(topic(), 11).unwrap()));
     let mut context = Context::from_waker(Waker::noop());
     assert!(publishing.as_mut().poll(&mut context).is_pending());
     drop(observer);
@@ -455,7 +455,7 @@ struct ReentrantSubscribeSpi {
 
 impl ReentrantSubscribeSpi {
     fn check_shutdown(&self, bus: &AsyncEventBus) {
-        let mut shutdown = Box::pin(bus.shutdown(ShutdownMode::Immediate));
+        let mut shutdown = std::pin::pin!(bus.shutdown(ShutdownMode::Immediate));
         assert!(matches!(
             shutdown.as_mut().poll(&mut Context::from_waker(Waker::noop())),
             Poll::Ready(Err(ShutdownError::Lifecycle(LifecycleError::WouldDeadlock {
@@ -528,7 +528,7 @@ struct CleanupReentryProbe {
 impl CleanupReentryProbe {
     fn check(&self) {
         let bus = self.bus.lock().unwrap().as_ref().unwrap().clone();
-        let mut shutdown = Box::pin(bus.shutdown(ShutdownMode::Immediate));
+        let mut shutdown = std::pin::pin!(bus.shutdown(ShutdownMode::Immediate));
         assert!(matches!(
             shutdown.as_mut().poll(&mut Context::from_waker(Waker::noop())),
             Poll::Ready(Err(ShutdownError::Lifecycle(LifecycleError::WouldDeadlock {
@@ -540,7 +540,7 @@ impl CleanupReentryProbe {
                 block_on(other_bus.shutdown(ShutdownMode::Immediate)).expect("shutdown of a different bus is allowed");
         }
         if let Some(subscription) = self.subscription.lock().unwrap().clone() {
-            let mut run = Box::pin(subscription.run(|_| async { Ok(()) }));
+            let mut run = std::pin::pin!(subscription.run(|_| async { Ok(()) }));
             assert!(matches!(
                 run.as_mut().poll(&mut Context::from_waker(Waker::noop())),
                 Poll::Ready(Err(ReceiveError::WouldDeadlock))
@@ -788,7 +788,7 @@ fn test_async_graceful_shutdown_passes_remaining_budget_to_spi() {
             .await
             .unwrap();
         inner.pause_close();
-        let mut shutdown = Box::pin(bus.shutdown(ShutdownMode::Graceful {
+        let mut shutdown = std::pin::pin!(bus.shutdown(ShutdownMode::Graceful {
             timeout: Duration::from_secs(10),
         }));
         let mut context = Context::from_waker(Waker::noop());
@@ -844,7 +844,7 @@ fn test_async_publish_reentrant_shutdown() {
                     timeout: Duration::from_secs(60),
                 },
             ] {
-                let mut future = Box::pin(callback_bus.shutdown(mode));
+                let mut future = std::pin::pin!(callback_bus.shutdown(mode));
                 let mut context = Context::from_waker(Waker::noop());
                 assert!(matches!(
                     future.as_mut().poll(&mut context),
@@ -884,8 +884,8 @@ fn test_async_publish_context_failure_callback_and_wait() {
     .with_options(
         PublishOptions::<String>::builder()
             .error_handler(move |_, _| {
-                let mut shutdown = Box::pin(callback_bus.shutdown(ShutdownMode::Immediate));
-                let mut wait = Box::pin(callback_bus.wait_for_received_deliveries(&callback_topic, None));
+                let mut shutdown = std::pin::pin!(callback_bus.shutdown(ShutdownMode::Immediate));
+                let mut wait = std::pin::pin!(callback_bus.wait_for_received_deliveries(&callback_topic, None));
                 let mut context = Context::from_waker(Waker::noop());
                 assert!(matches!(
                     shutdown.as_mut().poll(&mut context),
@@ -988,7 +988,7 @@ fn test_async_publish_context_admission_observer_rejects_same_bus_shutdown() {
     let observed_in_callback = observed.clone();
     let _observer = bus.observe_diagnostics(move |diagnostic| {
         if matches!(diagnostic, Diagnostic::AdmissionRejected { .. }) {
-            let mut shutdown = Box::pin(callback_bus.shutdown(ShutdownMode::Graceful {
+            let mut shutdown = std::pin::pin!(callback_bus.shutdown(ShutdownMode::Graceful {
                 timeout: Duration::from_secs(60),
             }));
             let mut context = Context::from_waker(Waker::noop());
@@ -2168,7 +2168,7 @@ fn test_immediate_shutdown_does_not_start_lane_waiter_when_predecessor_finishes(
     assert_eq!(calls.load(), 1);
     drop(run);
 
-    let mut shutdown = Box::pin(bus.shutdown(ShutdownMode::Immediate));
+    let mut shutdown = std::pin::pin!(bus.shutdown(ShutdownMode::Immediate));
     assert!(matches!(
         crate::support::manual_async::poll_once(shutdown.as_mut()),
         Poll::Pending
@@ -2364,7 +2364,7 @@ fn test_shutdown_waits_for_in_flight_subscribe_to_close_late_receiver_first() {
         let bus = bus.clone();
         let observed = receiver_drop_was_scoped.clone();
         spi.on_receiver_drop(move || {
-            let mut nested = Box::pin(bus.shutdown(ShutdownMode::Immediate));
+            let mut nested = std::pin::pin!(bus.shutdown(ShutdownMode::Immediate));
             observed.store_seq_cst(matches!(
                 crate::support::manual_async::poll_once(nested.as_mut()),
                 Poll::Ready(Err(ShutdownError::Lifecycle(LifecycleError::WouldDeadlock {
@@ -2441,7 +2441,7 @@ fn test_cancelling_rejected_subscribe_scopes_late_receiver_drop() {
         let bus = bus.clone();
         let observed = receiver_drop_was_scoped.clone();
         spi.on_receiver_drop(move || {
-            let mut nested = Box::pin(bus.shutdown(ShutdownMode::Immediate));
+            let mut nested = std::pin::pin!(bus.shutdown(ShutdownMode::Immediate));
             observed.store_seq_cst(matches!(
                 crate::support::manual_async::poll_once(nested.as_mut()),
                 Poll::Ready(Err(ShutdownError::Lifecycle(LifecycleError::WouldDeadlock {
@@ -2454,7 +2454,7 @@ fn test_cancelling_rejected_subscribe_scopes_late_receiver_drop() {
     let mut subscribe = Box::pin(bus.subscribe(request));
     assert!(crate::support::manual_async::poll_once(subscribe.as_mut()).is_pending());
 
-    let mut shutdown = Box::pin(bus.shutdown(ShutdownMode::Immediate));
+    let mut shutdown = std::pin::pin!(bus.shutdown(ShutdownMode::Immediate));
     assert!(crate::support::manual_async::poll_once(shutdown.as_mut()).is_pending());
     spi.release_subscribe();
     assert!(crate::support::manual_async::poll_once(subscribe.as_mut()).is_pending());
@@ -2477,7 +2477,7 @@ fn test_failed_late_receiver_close_is_recorded_and_drop_is_scoped() {
         let bus = bus.clone();
         let observed = receiver_drop_was_scoped.clone();
         spi.on_receiver_drop(move || {
-            let mut nested = Box::pin(bus.shutdown(ShutdownMode::Immediate));
+            let mut nested = std::pin::pin!(bus.shutdown(ShutdownMode::Immediate));
             observed.store_seq_cst(matches!(
                 crate::support::manual_async::poll_once(nested.as_mut()),
                 Poll::Ready(Err(ShutdownError::Lifecycle(LifecycleError::WouldDeadlock {
@@ -2486,10 +2486,11 @@ fn test_failed_late_receiver_close_is_recorded_and_drop_is_scoped() {
             ));
         });
     }
-    let mut subscribe =
-        Box::pin(bus.subscribe(SubscribeRequest::new("failed-late-receiver", topic()).expect("valid subscriber ID")));
+    let mut subscribe = std::pin::pin!(
+        bus.subscribe(SubscribeRequest::new("failed-late-receiver", topic()).expect("valid subscriber ID"))
+    );
     assert!(crate::support::manual_async::poll_once(subscribe.as_mut()).is_pending());
-    let mut shutdown = Box::pin(bus.shutdown(ShutdownMode::Immediate));
+    let mut shutdown = std::pin::pin!(bus.shutdown(ShutdownMode::Immediate));
     assert!(crate::support::manual_async::poll_once(shutdown.as_mut()).is_pending());
 
     spi.fail_next_close();
@@ -2524,7 +2525,7 @@ fn test_cancelling_pending_subscribe_releases_admission_for_shutdown() {
     ));
     drop(subscribe);
 
-    let mut shutdown = Box::pin(bus.shutdown(ShutdownMode::Immediate));
+    let mut shutdown = std::pin::pin!(bus.shutdown(ShutdownMode::Immediate));
     let outcome = match crate::support::manual_async::poll_once(shutdown.as_mut()) {
         Poll::Ready(result) => result.unwrap(),
         Poll::Pending => panic!("cancelled subscribe must release its admission guard"),
@@ -2863,7 +2864,7 @@ fn test_graceful_shutdown_registration_failure_stops_admission() {
             .subscribe(SubscribeRequest::new("registration-failure", topic()).unwrap())
             .await
             .unwrap();
-        let mut runner = Box::pin(subscription.run(|_| async { Ok(()) }));
+        let mut runner = std::pin::pin!(subscription.run(|_| async { Ok(()) }));
         let mut context = Context::from_waker(Waker::noop());
         assert!(runner.as_mut().poll(&mut context).is_pending());
 
@@ -2959,7 +2960,7 @@ fn test_graceful_shutdown_counts_stop_notification_in_budget() {
             .subscribe(SubscribeRequest::new("notification-budget", topic()).unwrap())
             .await
             .unwrap();
-        let mut runner = Box::pin(subscription.run(|_| async { Ok(()) }));
+        let mut runner = std::pin::pin!(subscription.run(|_| async { Ok(()) }));
         let wake = Arc::new(AdvanceClockOnWake {
             clock: clock.clone(),
             amount: Duration::from_secs(1),
@@ -3040,7 +3041,7 @@ fn test_zero_budget_shutdown_allows_active_runner_to_close() {
             .subscribe(SubscribeRequest::new("active-zero-budget-close", topic()).expect("valid subscription"))
             .await
             .expect("subscription");
-        let mut runner = Box::pin(subscription.run(|_| async { Ok(()) }));
+        let mut runner = std::pin::pin!(subscription.run(|_| async { Ok(()) }));
         let mut context = Context::from_waker(Waker::noop());
 
         assert!(runner.as_mut().poll(&mut context).is_pending());
@@ -3208,7 +3209,7 @@ fn test_measure_receiver_close_batch() {
             subscriptions
         });
         let before_polls = spi.close_poll_count();
-        let mut shutdown = Box::pin(bus.shutdown(ShutdownMode::Immediate));
+        let mut shutdown = std::pin::pin!(bus.shutdown(ShutdownMode::Immediate));
         let mut context = Context::from_waker(Waker::noop());
         let started = Instant::now();
         if sparse_wakes {
@@ -5058,7 +5059,7 @@ fn test_dropping_a_paused_subscription_drops_receiver_and_recovers_unsettled_del
 
     impl Drop for ShutdownOnDrop {
         fn drop(&mut self) {
-            let mut shutdown = Box::pin(self.bus.shutdown(ShutdownMode::Immediate));
+            let mut shutdown = std::pin::pin!(self.bus.shutdown(ShutdownMode::Immediate));
             let result = crate::support::manual_async::poll_once(shutdown.as_mut()).map(|result| result.map(|_| ()));
             *self.observed.lock().unwrap() = Some(result);
         }
@@ -5535,7 +5536,7 @@ fn test_dropping_subscription_during_shutdown_takeover_releases_the_active_sessi
     assert!(started.load());
     drop(run);
 
-    let mut shutdown = Box::pin(bus.shutdown(ShutdownMode::Immediate));
+    let mut shutdown = std::pin::pin!(bus.shutdown(ShutdownMode::Immediate));
     assert!(matches!(
         crate::support::manual_async::poll_once(shutdown.as_mut()),
         Poll::Pending
@@ -6417,7 +6418,7 @@ fn test_async_settlement_failure_retries_the_same_token_without_rerunning_handle
         "settlement-fail",
     ))));
     let calls = handler_calls.clone();
-    let mut runner = Box::pin(subscription.run(move |_| {
+    let mut runner = std::pin::pin!(subscription.run(move |_| {
         calls.seq_cst().fetch_add(1);
         async { Ok(()) }
     }));
@@ -6469,7 +6470,7 @@ fn test_async_settlement_failure_retries_the_same_token_without_rerunning_handle
         "settlement retry does not rerun handler"
     );
     assert_eq!(2, spi.operation_log().iter().filter(|op| **op == "settle").count());
-    let mut shutdown = Box::pin(bus.shutdown(ShutdownMode::Immediate));
+    let mut shutdown = std::pin::pin!(bus.shutdown(ShutdownMode::Immediate));
     let mut shutdown_report = None;
     let mut runner_finished = false;
     for _ in 0..16 {

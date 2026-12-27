@@ -194,7 +194,7 @@ fn attempt_count(probe: &Probe) -> usize {
 #[test]
 fn test_graceful_retries_failed_settlement() {
     let (bus, _fake, probe, clock, sub) = setup();
-    let mut run = Box::pin(start_run(&sub, &probe));
+    let mut run = std::pin::pin!(start_run(&sub, &probe));
     for _ in 0..32 {
         let _ = poll_once(run.as_mut());
         if attempt_count(&probe) > 0 {
@@ -202,7 +202,7 @@ fn test_graceful_retries_failed_settlement() {
         }
     }
     assert_eq!(attempt_count(&probe), 1);
-    let mut shutdown = Box::pin(bus.shutdown(ShutdownMode::Graceful {
+    let mut shutdown = std::pin::pin!(bus.shutdown(ShutdownMode::Graceful {
         timeout: Duration::from_secs(5),
     }));
     assert!(poll_once(shutdown.as_mut()).is_pending());
@@ -261,7 +261,7 @@ fn test_graceful_retries_failed_settlement() {
 #[test]
 fn test_immediate_does_not_retry_failed_settlement() {
     let (bus, _fake, probe, _clock, sub) = setup();
-    let mut run = Box::pin(start_run(&sub, &probe));
+    let mut run = std::pin::pin!(start_run(&sub, &probe));
     for _ in 0..32 {
         let _ = poll_once(run.as_mut());
         if attempt_count(&probe) > 0 {
@@ -269,7 +269,7 @@ fn test_immediate_does_not_retry_failed_settlement() {
         }
     }
     assert_eq!(attempt_count(&probe), 1);
-    let mut shutdown = Box::pin(bus.shutdown(ShutdownMode::Immediate));
+    let mut shutdown = std::pin::pin!(bus.shutdown(ShutdownMode::Immediate));
     let mut shutdown_result = Poll::Pending;
     for _ in 0..64 {
         if shutdown_result.is_pending() {
@@ -297,14 +297,14 @@ fn test_graceful_exhaustion_preserves_terminal_reason() {
         .lock()
         .expect("failure queue mutex")
         .extend([Some(true), Some(true)]);
-    let mut run = Box::pin(start_run(&sub, &probe));
+    let mut run = std::pin::pin!(start_run(&sub, &probe));
     for _ in 0..32 {
         let _ = poll_once(run.as_mut());
         if attempt_count(&probe) > 0 {
             break;
         }
     }
-    let mut shutdown = Box::pin(bus.shutdown(ShutdownMode::Graceful {
+    let mut shutdown = std::pin::pin!(bus.shutdown(ShutdownMode::Graceful {
         timeout: Duration::from_secs(5),
     }));
     assert!(poll_once(shutdown.as_mut()).is_pending());
@@ -340,7 +340,7 @@ fn test_graceful_exhaustion_preserves_terminal_reason() {
 #[test]
 fn test_graceful_timeout_resumes_settlement_budget() {
     let (bus, _fake, probe, clock, sub) = setup();
-    let mut run = Box::pin(start_run(&sub, &probe));
+    let mut run = std::pin::pin!(start_run(&sub, &probe));
     for _ in 0..32 {
         let _ = poll_once(run.as_mut());
         if attempt_count(&probe) > 0 {
@@ -349,7 +349,7 @@ fn test_graceful_timeout_resumes_settlement_budget() {
     }
     assert_eq!(attempt_count(&probe), 1);
 
-    let mut first_shutdown = Box::pin(bus.shutdown(ShutdownMode::Graceful {
+    let mut first_shutdown = std::pin::pin!(bus.shutdown(ShutdownMode::Graceful {
         timeout: Duration::from_millis(5),
     }));
     assert!(poll_once(first_shutdown.as_mut()).is_pending());
@@ -362,7 +362,7 @@ fn test_graceful_timeout_resumes_settlement_budget() {
         "first graceful attempt times out"
     );
 
-    let mut shutdown = Box::pin(bus.shutdown(ShutdownMode::Graceful {
+    let mut shutdown = std::pin::pin!(bus.shutdown(ShutdownMode::Graceful {
         timeout: Duration::from_secs(5),
     }));
     assert!(poll_once(shutdown.as_mut()).is_pending());

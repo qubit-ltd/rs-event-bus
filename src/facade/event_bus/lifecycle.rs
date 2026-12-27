@@ -315,7 +315,7 @@ mod tests {
             old.wait(Some(Duration::ZERO)),
             Err(ShutdownError::CoordinatorStart(_))
         ));
-        let mut future = Box::pin(old.wait_async());
+        let mut future = std::pin::pin!(old.wait_async());
         assert!(matches!(
             future.as_mut().poll(&mut Context::from_waker(Waker::noop())),
             Poll::Ready(Err(ShutdownError::CoordinatorStart(_)))
