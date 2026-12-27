@@ -20,8 +20,14 @@ concurrency:
 jobs:
   rust-ci:
     with:
+      verify-os: '["ubuntu-latest", "macos-15"]'
       verify-extra-script: |
-        ./scripts/check-documentation.sh --fetch-snapshot
+        if [[ "$RUNNER_OS" == "macOS" ]]; then
+          cargo test --test large_timeout_tests
+          cargo test --lib large_timeout
+        elif [[ "$RUNNER_OS" == "Linux" ]]; then
+          ./scripts/check-documentation.sh --fetch-snapshot
+        fi
     permissions:
       contents: read
       pull-requests: write
