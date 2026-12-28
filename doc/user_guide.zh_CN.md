@@ -756,7 +756,9 @@ let dead_letter_subscription = bus.subscribe(
 
 在**同一个** `SubscribeRequest` 上同时设置 `ack_mode(AckMode::Manual)` 和 `retry_policy`。例如，将 `RetryPolicy::builder().max_attempts(3).backoff(BackoffPolicy::fixed(Duration::from_millis(200)))` 配入同一个 `SubscribeOptions`。上面的死信代码块展示了同步调用形式：`bus.subscribe(request, handler)`。启用权重预算时，应将其中的死信动作改为应用自行记录。异步形式先调用 `bus.subscribe(request).await`，再由应用驱动 `subscription.run(handler)`；异步死信读取订阅也需要单独驱动自己的 `run`。
 
-业务副作用和失败记录都以事件 ID 加订阅身份（稳定的 `subscriber_id`）作为幂等键，避免重试重复执行。失败记录提交成功，或幂等查询确认此前已提交后，调用 `ack()`、检查其返回结果并返回 `Ok(())`。若记录写入暂时失败，保留该错误，不调用 ACK，返回 `Err` 让策略重试整个处理函数。三次有界尝试正常耗尽后会 `Reject`，并释放 local 投递及权重预约；`retry_rule` 回调 panic 是单独的 `Requeue` 例外。若还可能出现其他错误，可用 `error_handler` 对临时记录写入错误选择 `Retry`，对其他错误选择适合的终态动作。local 队列、重试和预约只在进程生命周期内；若需跨进程恢复，必须先提交可重放的持久交接，再依赖 local。手动确认的处理契约见[由处理函数决定何时确认](#由处理函数决定何时确认)。
+业务副作用和失败记录都以复合键 `(EventId, 应用稳定的处理逻辑身份)` 作为幂等键。该身份必须区分独立处理逻辑，并在重试和持久重放之间保持不变。只有当 `subscriber_id` 在去重命名空间内唯一时，它才适合作为第二项；若业务名可能复用，应再加入应用管理的逻辑身份，或按逻辑隔离存储。运行时 `subscription_id` 仅在所属 bus 内有效，重新注册后会变化，不能作为重放稳定的键。例如，事件 `E1` 投递到 `orders` 后分别由库存和账务逻辑处理，应保存 `(E1, inventory)`、`(E1, billing)` 两条记录，并在各自记录提交后分别确认对应投递。重放库存逻辑的 `E1` 会命中已有库存记录，不再新建记录或重复执行副作用。
+
+失败记录提交成功，或幂等查询确认此前已提交后，调用 `ack()`、检查其返回结果并返回 `Ok(())`。若记录写入暂时失败，保留该错误，不调用 ACK，返回 `Err` 让策略重试整个处理函数；应用必须通过配置的 `retry_policy` 或 `error_handler` 明确请求重试。三次有界尝试正常耗尽后会 `Reject`，并释放 local 投递及权重预约；`retry_rule` 回调 panic 是单独的 `Requeue` 例外。若还可能出现其他错误，可用 `error_handler` 对临时记录写入错误选择 `Retry`，对其他错误选择适合的终态动作。local 队列、重试和预约只在进程生命周期内；若需跨进程恢复，必须先提交可重放的持久交接，再依赖 local。手动确认的处理契约见[由处理函数决定何时确认](#由处理函数决定何时确认)。
 
 编码传递需要 codec 能从字节重建 `DeadLetterEvent<T>`。公开构造器共享重建后的事件，不会发布消息；reason 应按不可信诊断文本处理。下面 fixture 使用私有示例格式，不是标准 wire 协议。
 
