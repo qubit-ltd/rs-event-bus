@@ -24,6 +24,16 @@ use crate::util::validated_text::is_valid_topic_name;
 /// [`SubscribeOptions::dead_letter`](super::SubscribeOptions::dead_letter) or
 /// [`SubscribeRequestBuilder::dead_letter`](super::SubscribeRequestBuilder::dead_letter).
 ///
+/// Built-in synchronous and asynchronous local buses cannot automatically
+/// forward dead letters to the same bus while a declared-weight budget is
+/// enabled. Internal forwarding builds a default
+/// [`PublishRequest`](crate::model::PublishRequest) from the dead-letter
+/// envelope; it does not carry over the source request's
+/// `native_payload_weight` estimator, and an estimator on an application-built
+/// dead-letter request is not used by this internal request. Keep the local
+/// weight budget disabled when using facade-managed dead-letter forwarding, or
+/// have the application record failures and acknowledge them itself.
+///
 /// # Examples
 ///
 /// ```

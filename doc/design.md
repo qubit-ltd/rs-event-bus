@@ -866,9 +866,10 @@ fails, the errors are aggregated as `ProviderError::Resolution` or `Creation` (P
 Provider choice, facade configuration, and provider-private parameters travel together,
 so a caller can map one configuration object onto the call.
 
-`RequiredCapabilities::missing_from(&caps)` returns the missing items. This
-public comparison is available after bus creation and is local: it does not call
-the provider, change metrics, trigger fallback, or establish backend health.
+Given `required: RequiredCapabilities` and `caps: EventBusCapabilities`,
+`required.missing_from(caps)` returns the missing items. This public comparison
+is available after bus creation and is local: it does not call the provider,
+change metrics, trigger fallback, or establish backend health.
 `EventBusProviderAdapter` checks them immediately after the provider is constructed.
 A miss fails that candidate and the registry tries the next one.
 **This is the only place the registry falls back because of capabilities.**
@@ -1164,11 +1165,15 @@ Details:
   - `DeadLetter`: when a `DeadLetterPolicy` exists and the message is **not** already
     a dead-letter, an internal publish sends `DeadLetterEvent<T>`. That publish
     **skips** global publish interceptors, so a dead-letter record is not rewritten
-    or dropped by them. Success then `Reject`s. If forwarding fails or no
-    dead-letter policy is configured, the subscription stops and the source token
-    remains unsettled so receiver close can apply the provider's recovery contract.
-    A message that already carries the reserved header is not published again; it
-    is `Reject`ed.
+    or dropped by them. For built-in sync and async local, automatic forwarding to
+    the same bus is unsupported while `max_total_outstanding_weight_bytes` is
+    enabled: the internal publish builds a default `PublishRequest` from the
+    dead-letter envelope, so neither the source request's estimator nor an
+    estimator on an application-built dead-letter request enters this internal
+    request. Success then `Reject`s. If forwarding fails or no dead-letter policy
+    is configured, the subscription stops and the source token remains unsettled
+    so receiver close can apply the provider's recovery contract. A message that
+    already carries the reserved header is not published again; it is `Reject`ed.
   - `Requeue`: settlement `AcceptRetryReject` becomes `Retry`.
   - `Discard`, or local retry exhausted: `AcceptRetryReject` becomes `Reject`.
   - When settlement is `None` or `AcceptOnly`, **no failure is settled**
@@ -1179,7 +1184,8 @@ Details:
   - Internal failures while building or publishing a dead-letter (missing policy,
     envelope construction failure, publish failure) are recorded as
     `Diagnostic::InternalFailure` and stop the subscription. Ephemeral loss is
-    counted where the facade can identify it.
+    counted where the facade can identify it. A local dead-letter record is held
+    in process memory and is not durable storage.
 - Every terminal handler failure emits `Diagnostic::DeliveryFailed { event_id, topic, subscription_id, subscriber_id, attempts, error }` once when the owned delivery reaches its terminal facade exit. This reports handler failure; it does not assert transport settlement or business completion.
 
 ### 7.6 Dead-letter recursion
@@ -1600,6 +1606,17 @@ Each accepted fanout copy reserves that weight; a retry retains it until termina
 settlement or cleanup. Missing declarations reject publication before enqueueing.
 This limit accounts for application-declared bytes; it does not measure shared
 allocation size, handler memory, or total process memory.
+
+The budget is supported for ordinary native publications, but it is not
+compatible with facade-managed dead-letter forwarding on the built-in sync or
+async local provider. The internal dead-letter request is created from the
+`DeadLetterEvent<T>` envelope with default publish options. It does not receive
+the source publication's estimator, and an estimator on a request created by the
+application cannot be attached to this internal request. Use
+`LocalEventBusConfig::new()` with the weight budget disabled to retain the queue
+count limits and use same-bus dead-letter subscriptions. When weight accounting
+is enabled, the application manages terminal failure records and acknowledges
+them after storing them.
 
 For a valid publish, sync and async local providers rotate the first destination
 attempted per topic through the current subscription IDs in ascending order,

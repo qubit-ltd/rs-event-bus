@@ -748,6 +748,9 @@ let dead_letter_subscription = bus.subscribe(
 )?;
 ```
 
+内置同步或异步 local 总线有两种完整配置方式。要使用上面的失败订阅和同总线死信读取订阅，同步总线使用 `EventBus::local(LocalEventBusConfig::new())?`，异步总线使用 `AsyncEventBus::local(LocalEventBusConfig::new()).await?`。两者都会保留默认的每订阅和 provider 总投递条数上限，并保持权重预算关闭。local 死信记录只存在于进程内，不是持久存储。
+
+如果应用需要设置 `max_total_outstanding_weight_bytes`，可按下方容量示例在 `LocalEventBusConfig` 上配置预算，并由应用自己的存储管理失败记录。将配置传给 `EventBus::local(local_config)?` 或 `AsyncEventBus::local(local_config).await?`；容量示例展示了普通 `String` 发布需要的估算器。facade 内部同总线转发会根据死信 envelope 新建默认 `PublishRequest`，不会继承原始发布请求的估算器，也不会使用应用另外构造的 `PublishRequest` 上的估算器。因此，启用权重预算时，内置同步和异步 local 都不能自动转发死信。此时应由应用处理失败记录，并在记录保存成功后再确认消息，确认方式见[手动确认](#由处理函数决定何时确认)。
 
 编码传递需要 codec 能从字节重建 `DeadLetterEvent<T>`。公开构造器共享重建后的事件，不会发布消息；reason 应按不可信诊断文本处理。下面 fixture 使用私有示例格式，不是标准 wire 协议。
 
@@ -1216,6 +1219,8 @@ fn report_rejections(acknowledgement: &PublishAcknowledgement) {
 ```
 
 权重预算默认关闭。回调接收发布拦截器处理后的载荷，在 provider 首次尝试前执行一次，重试复用该值。启用后，原生载荷未声明权重时，provider 会在任何目标入队前返回不可重试错误。扇出投递按每个已接纳目标分别计费；例如声明 1 KiB 的消息被两个订阅者接纳，就占用 8 MiB 预算中的 2 KiB；拒绝的目标不占额度。重试期间保留额度，到终态结算或清理时释放。示例用 `String::len()` 计入 UTF-8 内容字节；实际应用应按希望核算的载荷持有成本调整估算。共享缓冲区、预留但未使用的容量、处理函数额外分配、队列和传输层开销都要另行评估。声明权重**不是实际测量值，也不是 RSS/进程内存硬上限**。请独立监控进程 RSS，再结合载荷大小、handler 延迟和负载实测调整估算及限额。编码传输另受编码载荷字节限制。
+
+声明权重预算只适用于当前应用发布请求的准备流程。它不会让内置 local 的 facade 自动死信转发可用：内部转发会创建没有权重估算器的默认请求。使用上面的死信配置时应保持预算关闭；启用预算后，应将最终失败写入应用自己的存储，并在写入后确认。
 
 示例要求每个已报告的目标都接纳消息。若某个目标拒绝，即使其他目标已接纳，`publish_checked` 也会返回带完整回执的接纳错误。示例记录该回执的 `admission_outcome()` 以及 `publish_metrics()` 计数，并把含回执的错误完整返回。长期运行时，应记录每次回执，并持续观察 `rejected_destinations` 和 `zero_destinations`；这些计数汇总了该 facade 的多次发布，无法区分容量不足或其他拒绝原因。诊断时查看具体回执中各目标的状态和拒绝原因。部分接纳后应按目标补偿，或依靠应用的幂等策略对账；直接重发整条消息会让已接纳的目标重复处理。接纳成功仍不代表 handler 已完成。
 
