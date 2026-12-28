@@ -586,6 +586,7 @@ mod graceful_retry_tests {
     use qubit_clock::ManualMonotonicClock;
     use qubit_clock::ManualTimer;
     use qubit_clock::MonotonicClock;
+    use qubit_id::Id;
 
     use super::AsyncLocalEventBusSpi;
     use crate::local::LocalEventBusConfig;
@@ -602,7 +603,6 @@ mod graceful_retry_tests {
     use crate::spi::SpiSubscriptionRequest;
     use crate::spi::TopicAddress;
     use crate::spi::TransportPayload;
-    use qubit_id::Id;
 
     fn ready<F: Future>(future: F) -> F::Output {
         match std::pin::pin!(future).poll(&mut Context::from_waker(Waker::noop())) {
@@ -655,7 +655,12 @@ mod graceful_retry_tests {
         let mut graceful = std::pin::pin!(spi.shutdown(ShutdownMode::Graceful {
             timeout: Duration::from_secs(10),
         }));
-        assert!(graceful.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending());
+        assert!(
+            graceful
+                .as_mut()
+                .poll(&mut Context::from_waker(Waker::noop()))
+                .is_pending()
+        );
         assert_eq!(Duration::ZERO, clock.now().elapsed_since_origin());
 
         ready(receiver.settle(&token, DeliveryDisposition::Retry)).expect("Retry preserves delivery");
@@ -722,7 +727,12 @@ mod graceful_retry_tests {
         let mut graceful = std::pin::pin!(spi.shutdown(ShutdownMode::Graceful {
             timeout: Duration::from_secs(10),
         }));
-        assert!(graceful.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending());
+        assert!(
+            graceful
+                .as_mut()
+                .poll(&mut Context::from_waker(Waker::noop()))
+                .is_pending()
+        );
 
         ready(receiver.close()).expect("receiver close clears outstanding work");
         assert_eq!(0, monitor.snapshot().outstanding_count);
