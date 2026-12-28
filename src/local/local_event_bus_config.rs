@@ -41,7 +41,14 @@ const MAX_TOTAL_OUTSTANDING_WEIGHT_BYTES_OPTION: &str = "local.max_total_outstan
 /// estimator from an application-built dead-letter request. Use
 /// [`Self::new`] with the weight budget disabled to retain the count limits
 /// while forwarding dead letters. With a weight budget enabled, the application
-/// must manage failure records and acknowledgements itself.
+/// must manage failure records and acknowledgements itself. Manual ACK alone
+/// does not retry; local follows the default failure path and rejects the
+/// delivery. An explicit policy retries handler errors; ordinary bounded
+/// exhaustion also rejects and releases local reservations. A panic in a
+/// `retry_rule` callback is a separate `Requeue` exception.
+/// Local queues and reservations are process-local. Cross-process recovery
+/// requires a replayable persistent handoff before relying on local. See the
+/// user guide's manual failure-recording workflow for the complete procedure.
 ///
 /// # Examples
 ///
@@ -161,6 +168,9 @@ impl LocalEventBusConfig {
     /// facade-managed dead-letter forwarding to the same bus: the internal
     /// default publish request has no native-payload estimator. The application
     /// must manage failure records and acknowledgements itself in that setup.
+    /// Manual ACK alone does not retry; use an explicit policy for transient
+    /// record-write errors. Local delivery and its weight reservation are
+    /// process-local and released on terminal rejection or cleanup.
     ///
     /// # Parameters
     /// - `capacity`: positive budget in bytes, independent of delivery counts.
