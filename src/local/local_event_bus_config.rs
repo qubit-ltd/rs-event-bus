@@ -44,9 +44,9 @@ const MAX_TOTAL_OUTSTANDING_WEIGHT_BYTES_OPTION: &str = "local.max_total_outstan
 /// must manage failure records and acknowledgements itself. Manual ACK alone
 /// does not retry; local follows the default failure path and rejects the
 /// delivery. With a retry policy and no custom `error_handler`, handler errors
-/// are retried by default; ordinary bounded exhaustion rejects and releases local
-/// reservations. A panic in a `retry_rule` callback is a separate `Requeue`
-/// exception.
+/// are retried by default; ordinary bounded exhaustion rejects and releases
+/// local reservations. A panic in a `retry_rule` callback is a separate
+/// `Requeue` exception.
 /// Local queues and reservations are process-local. Cross-process recovery
 /// requires a replayable persistent handoff before relying on local. See the
 /// user guide's manual failure-recording workflow for the complete procedure.
