@@ -804,8 +804,9 @@ impl AsyncServiceSpec for EventBusSpec {
 它把"选哪个 provider""facade 怎么配""provider 私有参数"放在同一个对象里，
 调用方可以整体从配置文件映射。
 
-`RequiredCapabilities::missing_from(&caps)` 返回缺失项列表。这是创建 bus 后可用的
-公开本地比较，不会调用 provider、改变 metrics、触发 fallback，也不能证明后端健康。
+设 `required: RequiredCapabilities`、`caps: EventBusCapabilities`，
+`required.missing_from(caps)` 返回缺失项列表。这是创建 bus 后可用的公开本地比较，
+不会调用 provider、改变 metrics、触发 fallback，也不能证明后端健康。
 `EventBusProviderAdapter` 在 provider 构造完后立即检查，缺失则该候选失败并进入下一个候选。
 **这是唯一一处 registry 会因能力做回退的地方**；facade 建好后再也不会因能力切换 provider。
 
@@ -1078,11 +1079,13 @@ attempt ──失败──▶ 错误处理器链 (SubscribeErrorHandler<T>) ─�
   死信转发也不会阻塞。
 - **`DeliveryFailureAction`** 是 directive 与能力结合后的终态：
   - `DeadLetter`：有 `DeadLetterPolicy` 且消息**不是**死信 → 通过内部 publish 发布
-    `DeadLetterEvent<T>`（**不经过**全局发布拦截器，避免死信被再次改写/丢弃），
-    成功后 `Reject`。构造或转发失败会发出内部诊断、停止该订阅，并让源 token 保持
-    未结算，以便 receiver 关闭后的 provider recovery 处理；Ephemeral provider 可能丢弃，
-    且 facade 会统计可识别的放弃。未配置死信策略也按此失败处理。若消息本身已经是
-    死信（保留头存在）→ 不再发布，直接 `Reject`。
+    `DeadLetterEvent<T>`（**不经过**全局发布拦截器，避免死信被再次改写/丢弃）。内置同步和
+    异步 local 在启用 `max_total_outstanding_weight_bytes` 时，不支持自动转发到同一总线：
+    内部 publish 会根据死信 envelope 构造默认 `PublishRequest`，不会带入源发布请求的估算器，
+    也不会使用应用单独构造的死信请求上的估算器。成功后 `Reject`。构造或转发失败会发出内部
+    诊断、停止该订阅，并让源 token 保持未结算，以便 receiver 关闭后的 provider recovery 处理；
+    Ephemeral provider 可能丢弃，且 facade 会统计可识别的放弃。未配置死信策略也按此失败处理。
+    若消息本身已经是死信（保留头存在）→ 不再发布，直接 `Reject`。
   - `Requeue`：settlement 为 `AcceptRetryReject` → `Retry`。
   - `Discard`/本地重试耗尽：`AcceptRetryReject` → `Reject`。
   - settlement 能力为 `None` 或 `AcceptOnly` 时，**任何失败都不 settle**
@@ -1091,7 +1094,7 @@ attempt ──失败──▶ 错误处理器链 (SubscribeErrorHandler<T>) ─�
     `AcceptOnly` 语义下未 settle 的消息是否重投由 provider 决定。
   - 死信构造/发布过程中的内部错误（策略缺失、envelope 构造失败、发布失败）都以
     `Diagnostic::InternalFailure` 记录，并停止当前订阅；源 token 保持未结算，留给
-    receiver 关闭后的 provider recovery 处理。
+    receiver 关闭后的 provider recovery 处理。local 死信记录只在进程内，不是持久存储。
 - 每次 handler 终态失败都会在 owned delivery 到达 facade 终态出口时恰好发送一次 `Diagnostic::DeliveryFailed { event_id, topic, subscription_id, subscriber_id, attempts, error }`。它报告 handler 失败，不表示 transport 已结算或业务已完成。
 
 ### 7.6 死信递归防护
@@ -1450,6 +1453,12 @@ LocalQueueState
 之后、provider retries 之前运行估算器。每份已接纳的扇出副本独立占用权重；retry 会保留
 额度直到终态结算或清理。缺少声明时，消息在入队前被拒绝。该上限只记账应用声明的字节，
 不测量共享分配、handler 内存或进程实际总内存。
+
+此预算可用于普通原生发布，但与内置同步或异步 local 的 facade 自动死信转发不兼容。
+内部死信请求根据 `DeadLetterEvent<T>` envelope 并以默认发布选项构造，不会取得源发布请求的
+估算器；应用创建的请求上的估算器也无法附加到该内部请求。将权重预算保持关闭，可使用
+`LocalEventBusConfig::new()` 保留队列条数上限，并在同一总线上配置死信订阅。启用权重计量时，
+应用应自行管理终态失败记录，并在记录保存后确认消息。
 
 有效发布取得并校验路由快照后，同步和异步 local provider 会按当前订阅 ID 升序，逐 topic
 轮换首个尝试的目的地，并在末尾回绕。即使所有目的地都被拒绝，游标也前进一次；发布前错误

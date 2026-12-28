@@ -32,6 +32,17 @@ const MAX_TOTAL_OUTSTANDING_WEIGHT_BYTES_OPTION: &str = "local.max_total_outstan
 /// count queued messages and received messages that have not been settled.
 /// Facade worker and handler-queue limits belong to facade configuration.
 ///
+/// The built-in synchronous and asynchronous local providers keep messages in
+/// process memory; they do not persist dead-letter records. Facade-managed
+/// dead-letter forwarding to the same local bus is not supported when a
+/// declared-weight budget is enabled. The internal forwarding request is built
+/// from the dead-letter envelope with default publish options, so it does not
+/// inherit the source request's `native_payload_weight` estimator or use an
+/// estimator from an application-built dead-letter request. Use
+/// [`Self::new`] with the weight budget disabled to retain the count limits
+/// while forwarding dead letters. With a weight budget enabled, the application
+/// must manage failure records and acknowledgements itself.
+///
 /// # Examples
 ///
 /// ```
@@ -145,6 +156,11 @@ impl LocalEventBusConfig {
     }
 
     /// Sets the provider-wide budget for declared native payload weight.
+    ///
+    /// With this budget enabled, built-in local buses cannot perform
+    /// facade-managed dead-letter forwarding to the same bus: the internal
+    /// default publish request has no native-payload estimator. The application
+    /// must manage failure records and acknowledgements itself in that setup.
     ///
     /// # Parameters
     /// - `capacity`: positive budget in bytes, independent of delivery counts.
