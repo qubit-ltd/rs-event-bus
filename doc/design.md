@@ -1,6 +1,6 @@
-# Qubit Event Bus Design (0.21.x)
+# Qubit Event Bus Design (0.22.x)
 
-> This document describes the `qubit-event-bus` 0.21.x series as implemented.
+> This document describes the `qubit-event-bus` 0.22.x series as implemented.
 > When the document and the code disagree, the code wins; please update this document.
 > 中文版：[design.zh_CN.md](design.zh_CN.md).
 >
@@ -230,7 +230,7 @@ facade. `local` does not know about any layer above the registry.
 
 ### 2.3 Crate metadata, features, and dependencies
 
-- Package `qubit-event-bus` version `0.21.4`, edition 2024, current toolchain and `rust-version = 1.100.1` (from `rust-toolchain.toml` and `Cargo.toml`).
+- Package `qubit-event-bus` version `0.22.0`, edition 2024, current toolchain and `rust-version = 1.100.1` (from `rust-toolchain.toml` and `Cargo.toml`).
 - Features:
   - `discovery = ["qubit-spi/inventory"]` enables inventory-driven provider
     registration (see §6.4).
@@ -1943,7 +1943,7 @@ Diagnostics are a **push** model, not a log. This crate does not depend on `log`
 
 ---
 
-`delivery_metrics()` returns `DeliveryMetricsSnapshot`; subscriptions return `SubscriptionDeliveryMetricsSnapshot` with subscription/subscriber IDs. Reservations, queued/running/settling/lane-waiting work, attempts/retries/termination, completion/abandonment, durations and oldest-owned age are observable. The age is unavailable when there is no owned timestamp or any captured timestamp cannot be compared with the sampled clock. In the source change after `v0.21.4` (not yet assigned to a later release), metric snapshots are read-only: an invalid age sample does not stop subscriptions, cancel work, or emit diagnostics. Snapshots retain no payload/token or per-event/per-key history and are not transactionally consistent across threads. Closed handles retain final subscription counts. Forward synchronous observer records through an application-owned bounded nonblocking queue; panic isolation is not latency isolation. See the [user guide](user_guide.md#diagnose-settlement-termination-and-restore-consumption) and [migration guide](migration.md#delivery-metric-snapshots-after-core-0214) for full fields and recovery.
+`delivery_metrics()` returns `DeliveryMetricsSnapshot`; subscriptions return `SubscriptionDeliveryMetricsSnapshot` with subscription/subscriber IDs. Reservations, queued/running/settling/lane-waiting work, attempts/retries/termination, completion/abandonment, durations and oldest-owned age are observable. The age is unavailable when there is no owned timestamp or any captured timestamp cannot be compared with the sampled clock. metric snapshots are read-only: an invalid age sample does not stop subscriptions, cancel work, or emit diagnostics. Snapshots retain no payload/token or per-event/per-key history and are not transactionally consistent across threads. Closed handles retain final subscription counts. Forward synchronous observer records through an application-owned bounded nonblocking queue; panic isolation is not latency isolation. See the [user guide](user_guide.md#diagnose-settlement-termination-and-restore-consumption) for full fields and recovery.
 
 ## 14. Concurrency invariants
 
@@ -2110,14 +2110,13 @@ completion as three separate facts (P6).
 
 ## 16. Public API stability
 
-Release 0.21 bounds shutdown close-error history to the first 256
-records. `len()` and `iter()` describe retained samples; `total_count()`,
+Shutdown retains detailed close-error records for the first 256
+failed subscriptions. `len()` and `iter()` describe retained samples; `total_count()`,
 `omitted_count()`, and `is_truncated()` describe the complete count. The total
 count saturates at `u64::MAX`; this bounds record count, not provider error size
 or application-held snapshots. Shutdown still returns an error when truncated.
 Adding `subscription_id` to `Diagnostic::AdmissionRejected` requires callers
-that construct this variant or destructure every field to add it or use `..`;
-these source changes belong to 0.21 and are not compatible 0.20.x patch changes.
+that construct this variant or destructure every field to add it or use `..`.
 Retry rule/token options without a retry policy become configuration errors,
 validated before callbacks or provider work. Strict async conformance also
 requires the new `subscribe_cancellation` hook; complete hook literals must add
@@ -2162,7 +2161,7 @@ structure should depend on `qubit-retry` directly; core does not re-export it.
 - **Retry paths have different resource costs.** Ordinary synchronous handler retry backoff is scheduled by the receiver owner through `RetrySession`; it releases the handler execution permit while retaining the owned delivery and ordering lane. A blocking handler still occupies a permit. Synchronous publish retries and dead-letter forwarding have separate paths and are not claimed to be non-blocking; async execution avoids blocking an OS thread but does not by itself prove every scheduling permit is released.
 - **Async `local` does not participate in discovery** (§6.4).
 - **`wait_for_idle` depends on the provider.** When the provider does not support it, the call returns `IdleWaitUnsupported`. Use `wait_for_received_deliveries` or an application-level signal instead.
-- **`provider_attempt` is provider-specific and may be unknown.** Local starts each accepted subscription copy at `Some(1)`, increments on each successful receive after provider redelivery, and keeps fanout copies independent. Republishing starts at 1 even when the event ID is reused. Facade-local retries do not increment this count. If its `u32` count overflows, local leaves it unknown (`None`) rather than wrapping. A historical static inspection of the `rs-event-bus-redis` 0.7 checkout at HEAD `1f62ce24142de09f77e2f83bbd9ecf4092f9bdb1` found that synchronous and asynchronous fresh deliveries report `Some(1)`. Recovered deliveries query detailed `XPENDING` for the entry ID; a count is trusted only when exactly one row is returned and its entry ID and current consumer owner match, and its count is nonzero and representable as `u32` by `stream_protocol::trusted_attempt`. Query or validation failures leave the count unknown (`None`). That checkout's manifest uses a core 0.21 path dependency. These are facts about that source checkout and its manifest, not about the published Redis 0.7 manifest/lock or a Redis integration run. The count does not prove exactly-once delivery, business completion, or complete recovery history. Facade-local retries remain in `retry_attempt`.
+- **`provider_attempt` is provider-specific and may be unknown.** Local starts each accepted subscription copy at `Some(1)`, increments on each successful receive after provider redelivery, and keeps fanout copies independent. Republishing starts at 1 even when the event ID is reused. Facade-local retries do not increment this count. If its `u32` count overflows, local leaves it unknown (`None`) rather than wrapping. A historical static inspection of the `rs-event-bus-redis` 0.7 checkout at HEAD `1f62ce24142de09f77e2f83bbd9ecf4092f9bdb1` found that synchronous and asynchronous fresh deliveries report `Some(1)`. Recovered deliveries query detailed `XPENDING` for the entry ID; a count is trusted only when exactly one row is returned and its entry ID and current consumer owner match, and its count is nonzero and representable as `u32` by `stream_protocol::trusted_attempt`. Query or validation failures leave the count unknown (`None`). The count does not prove exactly-once delivery, business completion, or complete recovery history. Facade-local retries remain in `retry_attempt`.
 - Async local rejects subscription-ID exhaustion before registering a mailbox.
   Sync and async local also preserve a ready message when settlement-token
   allocation is exhausted and return a structured receive error; they never wrap
@@ -2170,7 +2169,7 @@ structure should depend on `qubit-retry` directly; core does not re-export it.
 
 ---
 
-*This document is maintained with `qubit-event-bus` 0.21.x. A change to facade or SPI behavior should update the matching section here and in the [Chinese document](design.zh_CN.md).*
+*This document is maintained with `qubit-event-bus` 0.22.x. A change to facade or SPI behavior should update the matching section here and in the [Chinese document](design.zh_CN.md).*
 
 ## Provider specification compile probe
 

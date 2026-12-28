@@ -2,7 +2,7 @@
 
 [Chinese user guide](user_guide.zh_CN.md) · [README](../README.md) · [API reference](https://docs.rs/qubit-event-bus)
 
-This guide covers the `qubit-event-bus` 0.21.x series on Rust 1.100.1 or later. It is for Rust application developers who need several modules to react to one business event. Developers who write a transport implementation only need [Write a transport yourself](#write-a-transport-yourself). Reading through [Check the publication result](#check-the-publication-result) is enough to integrate the built-in in-process bus. Later sections cover message metadata, ordering, failure handling, configuration, async use, and third-party implementations.
+This guide covers the `qubit-event-bus` 0.22.x series on Rust 1.100.1 or later. It is for Rust application developers who need several modules to react to one business event. Developers who write a transport implementation only need [Write a transport yourself](#write-a-transport-yourself). Reading through [Check the publication result](#check-the-publication-result) is enough to integrate the built-in in-process bus. Later sections cover message metadata, ordering, failure handling, configuration, async use, and third-party implementations.
 
 ### Rust version and atomic dependency
 
@@ -120,7 +120,7 @@ Add the dependency:
 
 ```toml
 [dependencies]
-qubit-event-bus = "0.21"
+qubit-event-bus = "^0.22"
 ```
 
 The order, audit, and customer-view modules are separate parts of the application. The application injects its database access objects. `OrderRepository`, `AuditStore`, and `CustomerViewStore` stand for the interfaces that talk to real storage. Integration has three steps: define the shared event, register both subscribers at startup, and publish after the order transaction commits.
@@ -313,7 +313,7 @@ In the API, a `provider` is the backend that actually delivers messages. `local`
 | `NoneAccepted(summary)` | Destinations were found, but none admitted the message. Inspect skip and rejection reasons. |
 | `NoDestinations` | No destination was found. Check that subscriptions exist and that the topic name matches. |
 | `OpaqueAccepted` | The transport says it accepted the message and does not identify the destinations. |
-| [`SentUnconfirmed`](migration.md#unconfirmed-publish-acknowledgements-source-changes-after-v0214) | Added in source changes after core `v0.21.4`. The send attempt finished, but the provider did not confirm admission. Reconcile by event ID; do not assume rejection or retry automatically. |
+| `SentUnconfirmed` | The send attempt finished, but the provider did not confirm admission. Reconcile by event ID; do not assume rejection or retry automatically. |
 | `Dropped` | A publish interceptor discarded the message before delivery. |
 
 ### Decide whether a failed publication can be repeated
@@ -372,7 +372,7 @@ When one order event goes to both audit and the customer view, the two condition
 
 ### Preflight rejection and an unconfirmed send
 
-`SentUnconfirmed` was added in source changes after core `v0.21.4`; see the [migration guide](migration.md#unconfirmed-publish-acknowledgements-source-changes-after-v0214). This version boundary matters when choosing which checked-publish behavior a released dependency provides.
+`SentUnconfirmed` means the send attempt finished, but the provider did not confirm admission. Reconcile by event ID; do not assume rejection or retry automatically.
 
 These two conditions require a provider that reports destination admissions. The order example uses local, which does. With an opaque provider such as Redis, `publish_checked` returns `CheckedPublishError::UnsupportedVisibility { event_id, provider_id }` before interceptors, codec encoding, metrics, or the provider publish call. This preflight rejection means no publish occurred. If the application only needs the provider to accept the event, use `ProviderOrDestinationAccepted` instead:
 
@@ -549,7 +549,7 @@ let global = bus.delivery_metrics();
 eprintln!("subscription={per_subscription:?}, global={global:?}");
 ```
 
-The bus snapshot exposes `reserved_receives`, `queued`, `running_handlers`, `settling`, and `lane_waiting` (a subset of queued), plus settlement attempts/retries/terminal failures, completed/abandoned counts, handler and settlement duration totals/counts/maxima, and `oldest_owned_age`. The age is `None` when no owned timestamp is available or any captured timestamp cannot be compared with the sampled clock. In the current source change after `v0.21.4` (not yet assigned to a later release), this is a read-only snapshot: an invalid age sample does not stop subscriptions, cancel work, or emit diagnostics; a later valid sample can report age again. Use `terminal_failure()` or the async `run()` result to observe actual stop causes, rather than treating a missing age as a lifecycle failure. Gauges and totals need not be a transactionally consistent cross-thread read. Closed handles keep their final subscription counts; the bus retains aggregate counters, not a permanent index of every event or key. Native payload size and codec allocations remain outside these count bounds.
+The bus snapshot exposes `reserved_receives`, `queued`, `running_handlers`, `settling`, and `lane_waiting` (a subset of queued), plus settlement attempts/retries/terminal failures, completed/abandoned counts, handler and settlement duration totals/counts/maxima, and `oldest_owned_age`. The age is `None` when no owned timestamp is available or any captured timestamp cannot be compared with the sampled clock. this is a read-only snapshot: an invalid age sample does not stop subscriptions, cancel work, or emit diagnostics; a later valid sample can report age again. Use `terminal_failure()` or the async `run()` result to observe actual stop causes, rather than treating a missing age as a lifecycle failure. Gauges and totals need not be a transactionally consistent cross-thread read. Closed handles keep their final subscription counts; the bus retains aggregate counters, not a permanent index of every event or key. Native payload size and codec allocations remain outside these count bounds.
 
 For an order consumer that stops, retain the reason and `Diagnostic::SettlementFailed` / `SettlementStopped`, fix the provider, codec, capacity, or policy, close the old subscription, then create a new subscription with the same durable group. Redis can claim outstanding PEL work under its configured policy; entries already ACKed cannot be recovered by replaying the failure alone. Local resubscription starts empty, so use application compensation. Async `run` reports `ReceiveError::Stopped`; rerunning that same stopped handle does not clear the reason. Merely cancelling a live `run` future pauses its owned tasks and timers; resume `run` or let shutdown take over.
 
@@ -1328,7 +1328,7 @@ Suppose a crate connects to a message server. Add that crate as a dependency, th
 Some third-party crates register themselves. At link time the crate places its definition in a catalog. That mechanism is `discovery`. Enable the feature and make sure the crate is linked:
 
 ```toml
-qubit-event-bus = { version = "0.21", features = ["discovery"] }
+qubit-event-bus = { version = "^0.22", features = ["discovery"] }
 qubit-spi = "0.14"
 # Also add the chosen provider crate's real package name and version.
 ```
@@ -1358,7 +1358,7 @@ After creating a bus, compare its declared capabilities with `RequiredCapabiliti
 
 These are the actual `EventBusCapabilities` values for both sync and async providers:
 
-| Capability | local (core 0.21) | Redis Streams (provider 0.7) |
+| Capability | local (core 0.22) | Redis Streams (provider 0.7) |
 | --- | --- | --- |
 | `payload_modes` | `Native` | `Encoded` (register a codec) |
 | `durability` | `Ephemeral` | `Durable` |
@@ -1867,7 +1867,7 @@ println!(
 );
 ```
 
-`enqueued` counts items that entered the queue. `published` counts successful receipts, including interceptor drops, rather than completed handlers. The `queue_full()` total equals the three rejection-reason counters when updates are not concurrent and counters have not saturated. Each counter is loaded independently, so a live snapshot is not a consistent instant; all counters saturate at `u64::MAX`, and sums lose exactness after saturation. The `admission_accepted()`, `admission_partially_accepted()`, `admission_none_accepted()`, `admission_no_destinations()`, `admission_opaque_accepted()`, `admission_sent_unconfirmed()`, and `admission_dropped()` counters classify receipts. `admission_sent_unconfirmed()` counts `SentUnconfirmed` receipts independently of opaque acceptance; opaque acceptance does not reveal a destination count. `admission_sent_unconfirmed()` was added after the `v0.21.4` release (source commit `be543af3eb7dccee9b78dbae1b325e6f6de68284`) and has not yet been assigned a later release tag.
+`enqueued` counts items that entered the queue. `published` counts successful receipts, including interceptor drops, rather than completed handlers. The `queue_full()` total equals the three rejection-reason counters when updates are not concurrent and counters have not saturated. Each counter is loaded independently, so a live snapshot is not a consistent instant; all counters saturate at `u64::MAX`, and sums lose exactness after saturation. The `admission_accepted()`, `admission_partially_accepted()`, `admission_none_accepted()`, `admission_no_destinations()`, `admission_opaque_accepted()`, `admission_sent_unconfirmed()`, and `admission_dropped()` counters classify receipts. `admission_sent_unconfirmed()` counts `SentUnconfirmed` receipts independently of opaque acceptance; opaque acceptance does not reveal a destination count. `admission_sent_unconfirmed()` counts these receipts, not provider delivery or business completion.
 
 ### Drain the queue during shutdown
 
@@ -1902,7 +1902,7 @@ Startup order is: create the bus, register every handler, then start accepting b
 
 Stop business ingress first, close notification sources with a deadline, and keep subscription handles alive while calling `try_shutdown` from the outer application shutdown path. The async equivalent is `try_shutdown_async` in the same compiled file. Each helper retries exactly once only when the first caller deadline expires, using `Graceful` waits of 2 seconds then 1 second. It returns the full report for the first call that returns a report, including a provider `TimedOut` outcome; a second caller timeout is returned as `ShutdownError::TimedOut`. These waits do not guarantee that provider-side queued messages were drained.
 
-The compiled helper below reads the cached report with `shutdown_report()`. That API requires source or a release that includes the change after the `v0.21.4` tag. With `v0.21.4`, preserve and return the original shutdown error, including `ShutdownError::SubscriptionClose`, and omit the cached-report read.
+The compiled helper below reads the cached report with `shutdown_report()`. Preserve and return the original shutdown error, including `ShutdownError::SubscriptionClose`, when no cached report is available.
 
 <!-- event-bus-source: tests/fixtures/documentation_consumer/src/bounded_shutdown.rs -->
 ```rust
@@ -2022,7 +2022,7 @@ Bounded waiting does not force process exit. The sync background coordinator may
 
 The guard applies on every poll, not just when the future is first created. If an external task polls `ticket.wait_async()` to `Pending` and later polls the same future from a callback or worker owned by that bus, that poll returns `WouldDeadlock`; the future exits and immediately releases its earlier waker registration. Keep the same ticket and wait again from an external lifecycle task after the callback returns. Likewise, `AsyncEventBus::wait_for_received_deliveries` checks the current bus on each poll and returns `LifecycleError::WouldDeadlock` if a pending wait is polled from work owned by that same async bus.
 
-The example reads `shutdown_report()` after a close error, which requires source or a release that includes the API added after the `v0.21.4` tag. With `v0.21.4`, keep and propagate the original `SubscriptionClose` error and omit the cached-report branch.
+The example reads `shutdown_report()` after a close error. Keep and propagate the original `SubscriptionClose` error when no cached report is available.
 
 ```rust
 use std::time::Duration;
@@ -2056,7 +2056,7 @@ match ticket.wait(Some(Duration::from_secs(2))) {
 
 When an IoC container separates stopping from waiting, have its stop callback call `request_shutdown` and retain the returned ticket in shared managed state. The wait callback can call `ticket.wait_async().await`. If the container cancels that wait future, keep the same `EventBusShutdown` value and poll `wait_async` again; cancellation removes only the waker registration and does not cancel shutdown. If waiting returns an error, inspect `bus.shutdown_report()` before propagating the original error; `None` means no report has been published yet and the read does not drive cleanup. For example, retain the original result with `let result = ticket.wait_async().await;`, record any available report's outcome, known-abandonment count, and provider uncertainty, then return that same `error` unchanged. The execution-services [IoC fixture](https://github.com/qubit-ltd/rs-execution-services/blob/main/tests/fixtures/ioc_application_consumer/src/managed_event_bus.rs) demonstrates stop and wait callbacks, shared ticket retention, and cancellation. The compiled `observe_shutdown_ticket` example in this guide shows the complete wait-error branch, including reading the report and returning the original error. Keep the ticket in shared state while the wait future is active; `EventBusShutdown` is reusable but is not `Clone`.
 
-`shutdown_report()` was added to source after the `v0.21.4` release tag (commit `4eb5b65` in this checkout). `Some(report)` means provider shutdown completed and published its outcome, including when receiver cleanup returned a close error. `None` means no report was published at the instant of the read; it is not a shutdown result, and reading it never starts or advances cleanup.
+`Some(report)` means provider shutdown completed and published its outcome, including when receiver cleanup returned a close error. `None` means no report was published at the instant of the read; it is not a shutdown result, and reading it never starts or advances cleanup.
 
 An `Ok(ShutdownReport)` means the provider returned a report; inspect it before treating cleanup as successful. This fixture accepts only `ShutdownOutcome::Complete` with `known_abandoned_deliveries == 0`. A provider `ShutdownOutcome::TimedOut` or any known abandoned delivery becomes an IoC cleanup diagnostic that includes the full report. This is distinct from `ShutdownError::TimedOut`, which means the caller's observation deadline elapsed. `provider_may_have_abandoned_deliveries` records uncertainty and does not by itself prove loss or fail this policy. The fixture writes the report to stderr; an application can replace that with structured logging and choose its own tolerance for known loss.
 
@@ -2094,7 +2094,7 @@ When `wait_for_idle` is supported, `Idle` means the provider's queue and settlem
 ### Shut down an async bus
 
 The zero-budget receiver-close rule described here comes from source changes
-after `v0.21.4`; it applies to source checkouts containing that change and to
+in core 0.22.0; it applies to
 later releases that include it. Graceful shutdown closes admission and signals
 active runners to stop before checking the call deadline for a non-empty
 receiver-close batch. A zero timeout returns `ShutdownError::TimedOut` without
@@ -2102,13 +2102,13 @@ starting that batch. An active runner that the application continues to poll can
 finish receiving and close its own receiver after the shutdown call returns. An
 empty receiver batch can continue into runner and provider cleanup; either stage
 can still time out if it must wait. An empty batch does not skip provider
-shutdown. See the [migration note](migration.md#async-zero-budget-shutdown-after-core-0214).
+shutdown.
 
 Async publish callbacks, including publisher interceptors and terminal publish error handlers, run inside the publishing bus's poll scope. Directly awaiting `shutdown` or calling `wait_for_received_deliveries` for that same bus returns `LifecycleError::WouldDeadlock`; the wait check is conservative even when no received delivery is active. Return from the callback and have an application lifecycle task drive shutdown. Another bus is unaffected. This poll-scoped guard does not detect arbitrary dependency cycles between independently spawned tasks.
 
 The async runner must be driven while the application receives events. On a stop signal, end that `run` future, then directly drive bounded bus shutdown. Do not put an unbounded `close().await` before the shutdown helper: shutdown takes ownership of retained sessions and applies its graceful deadlines. Here `handler` and `shutdown_signal` come from the application; run this lifecycle in its background task.
 
-The example reads `shutdown_report()` after `SubscriptionClose`, which requires source or a release that includes the API added after the `v0.21.4` tag. With `v0.21.4`, preserve and propagate that original error and omit the cached-report branch:
+The example reads `shutdown_report()` after `SubscriptionClose`. Preserve and propagate that original error when no cached report is available:
 
 ```rust
 use std::time::Duration;
@@ -2179,7 +2179,7 @@ python3 scripts/run_conformance_watchdog.py --timeout-seconds 30 --label notific
 | `IdleWaitUnsupported` | The transport cannot report whether the whole topic is idle. Record completion in business code. Work the bus has already taken is not all of the work. |
 | Graceful shutdown times out | Check for a handler or a transport read or write that never returns, and for unfinished messages. Ask for the shutdown result again later. |
 
-`observe_diagnostics` registers a callback for internal problem notices. Keep the returned `DiagnosticObserverHandle` to keep it eligible for later observer snapshots. Dropping it prevents selection by snapshots created afterward, but a snapshot that already selected the callback may invoke it after drop returns and may retain its captures until the snapshot is released. Drop does not wait for callbacks to finish. One publication can reuse its snapshot for multiple diagnostics, including multiple rejected destinations. Before closing resources a callback can access, stop diagnostic sources and wait for in-flight operations you own, or give the callback application-managed closeable state; do not wait for the callback from inside itself. The callback runs on the thread that hit the problem and should return quickly. `Diagnostic::AdmissionRejected` includes both `subscriber_id` (logical identity) and `subscription_id` (the rejected instance), so logs can distinguish two subscriptions with the same logical name. Adding this field affects explicit construction and exhaustive field destructuring; use the actual instance ID or `..` as appropriate, and this source change ships in core 0.21.0. `publish_metrics()` counts publication attempts and provider-reported admission outcomes. Its `cancelled` counter counts async publish futures that were first polled and then dropped before returning; it does not mean the provider failed to accept the event, because a dropped call may already have been accepted. It does not count message reception or successful business writes. Logs should record the order id, the event id, both subscriber identities when relevant, the retry count, and the final error together.
+`observe_diagnostics` registers a callback for internal problem notices. Keep the returned `DiagnosticObserverHandle` to keep it eligible for later observer snapshots. Dropping it prevents selection by snapshots created afterward, but a snapshot that already selected the callback may invoke it after drop returns and may retain its captures until the snapshot is released. Drop does not wait for callbacks to finish. One publication can reuse its snapshot for multiple diagnostics, including multiple rejected destinations. Before closing resources a callback can access, stop diagnostic sources and wait for in-flight operations you own, or give the callback application-managed closeable state; do not wait for the callback from inside itself. The callback runs on the thread that hit the problem and should return quickly. `Diagnostic::AdmissionRejected` includes both `subscriber_id` (logical identity) and `subscription_id` (the rejected instance), so logs can distinguish two subscriptions with the same logical name. Adding this field affects explicit construction and exhaustive field destructuring; use the actual instance ID or `..` as appropriate, and this source change is included in core 0.22.0. `publish_metrics()` counts publication attempts and provider-reported admission outcomes. Its `cancelled` counter counts async publish futures that were first polled and then dropped before returning; it does not mean the provider failed to accept the event, because a dropped call may already have been accepted. It does not count message reception or successful business writes. Logs should record the order id, the event id, both subscriber identities when relevant, the retry count, and the final error together.
 
 Shutdown close-error history retains detailed records for the first 256 failed subscriptions. `SubscriptionCloseErrors::len()` and `iter()` describe those retained samples; `total_count()`, `omitted_count()`, and `is_truncated()` describe the full failure count. Shutdown still returns an error when the sample is truncated, and its source points to the first retained failure. This bounds the number of records retained by the bus, not the bytes held by each provider error or snapshots kept by the application. Applications that need a complete archive should record each explicit subscription-close error as it occurs.
 
@@ -2190,24 +2190,6 @@ If a provider supplies a settlement token owned by another subscription, the aff
 Subscriptions stop receiving after a provider-reported delivery gap by default. Inspect the stable `SubscriptionStopReason::Gap` through `Subscription::terminal_failure()` (sync) or the `ReceiveError::Stopped` returned by async `run()`. Set `GapPolicy::Continue` only when the consumer accepts missed messages and wants later messages to continue. The gap diagnostic is emitted in either mode. With `GapPolicy::Stop`, the facade retains the terminal gap and stops receiving and starting newly admitted handlers before it invokes the diagnostic callback. With `Continue`, later messages may be processed. Verify with `cargo +1.100.1 test --locked --test gap_policy_sync_tests` and `cargo +1.100.1 test --locked --test gap_policy_async_tests`.
 
 Use `publish_checked(request, AdmissionRequirement::AtLeastOneAccepted)` only when the provider exposes destination admission, as local does. For Redis, choose `ProviderOrDestinationAccepted`; per-destination conditions return `UnsupportedVisibility` before publishing. A visible provider retains the complete receipt in `CheckedPublishError::Admission` when the requirement fails. Partial admission can mean some destinations already accepted the event; retrying may duplicate those deliveries. Provider acceptance does not mean handler completion, disk fsync, or a successful business write. Sync subscriptions use one coordinator thread each; the default limit is 256, so configure capacity for the expected subscription count.
-
-### Migrate from 0.20 to 0.21
-
-Upgrade the core dependency and affected call sites together. The version notes below distinguish registry releases from source changes; do not infer compatibility with a provider release from a local path build.
-
-The API requirements in this section are present in the tagged [core 0.21.1 source](https://github.com/qubit-ltd/rs-event-bus/tree/v0.21.1); the header-limit bullet identifies the change introduced specifically in 0.21.1. Check the exact version used by your application before applying later source-only notes.
-
-- **Core 0.21.1 — facade header limits.** The [v0.21.1 release source](https://github.com/qubit-ltd/rs-event-bus/tree/v0.21.1) sets defaults of 1,024 headers and 65,536 aggregate UTF-8 bytes. Configure `EventBusFacadeConfig::with_header_limits(...)` when an application needs larger boundaries. Publications over the configured limit return `PublishError::Headers`; receive stops with `SubscriptionStopReason::Headers` before decode or handler invocation. `SubscriptionStopReason` is exhaustive, so add the new variant to exhaustive matches. This does not alter encoded payload limits or provider transport limits.
-
-- `Diagnostic::AdmissionRejected` construction requires the actual `subscription_id`; exhaustive destructuring must add the field or use `..`.
-- `ReceiveError::DeadLetterForwardFailed` now requires a `source` when constructed, and full field destructuring must include it; matches that use selected fields can add `..`. The dead-letter failure guidance above shows how to traverse sources and inspect `qubit_retry::RetryError<DeadLetterForwardError>` metadata. Depend directly on `qubit-retry`; core does not re-export it.
-- Complete `AsyncConformanceHooks` literals must initialize `subscribe_cancellation` or use `..Default::default()`. Strict providers must supply a fixture that cancels a partially allocated pending subscription and proves its resources are reusable.
-- `SubscriptionCloseErrors::len()` and `iter()` expose at most 256 retained samples. Use `total_count()`, `omitted_count()`, and `is_truncated()` for aggregate counts.
-- A `retry_rule` or `retry_cancellation_token` without `retry_policy` is rejected by request builders and facade execution. Add an explicit policy or remove the unused rule/token.
-- Local publish pre-admission failures use `SpiError::Publish`; callers matching the previous `SpiError::Operation` must inspect `kind()`, `retryable()`, and `publish_effect()`.
-- **Registry releases versus local checkouts.** The published [Redis 0.7 manifest and lock](https://github.com/qubit-ltd/rs-event-bus-redis/tree/v0.7.0) and [task 0.10 manifest and lock](https://github.com/qubit-ltd/rs-task/tree/v0.10.0) record released dependency graphs targeting core 0.20; this is historical registry-release evidence, not a claim about current checkout compatibility. The Redis 0.7 checkout examined for this guide was a separate source revision whose manifest used a core 0.21 path dependency. The [rs-ioc fixture](https://github.com/qubit-ltd/rs-ioc/tree/main) and [execution-services IoC fixture](https://github.com/qubit-ltd/rs-execution-services/blob/main/tests/fixtures/ioc_application_consumer/src/managed_event_bus.rs) are source examples, not published compatibility declarations. A local path graph does not establish compatibility of registry releases; published support requires consumer releases built and tested against that registry version.
-- **Repository-owned consumer fixtures.** Run `python3 -B scripts/check_consumer_fixtures.py` from the crate root to compile and test the fixtures under `tests/fixtures/`. They depend on this crate and its upstream dependencies only.
-- A later source change makes delivery metric snapshots observational only; it is newer than `v0.21.4` and has no assigned release tag yet. On upgrade to a release containing it, let `oldest_owned_age == None` mean the sample is unavailable and use `terminal_failure()` or async `run()` to detect stopped subscriptions. See the [migration guide](migration.md#delivery-metric-snapshots-after-core-0214).
 
 ## Boundaries and a practice checklist
 

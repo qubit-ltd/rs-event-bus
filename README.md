@@ -7,8 +7,6 @@
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 [![中文文档](https://img.shields.io/badge/文档-中文版-blue.svg)](README.zh_CN.md)
 
-[Migration guide](doc/migration.md)
-
 `qubit-event-bus` provides a typed event bus for Rust applications. When several independent parts of an application need to react to the same event, the publisher can publish it once and each part can subscribe independently, without coupling the publisher to their implementations and failure paths. Its built-in local provider handles work inside one process, where events may be lost and the application must arrange any needed recovery; a provider SPI lets applications integrate a different transport without changing the event-facing API. The crate does not make the handoff from a business transaction to event publication reliable.
 
 Local capacity diagnostics are available for direct local construction through `EventBus::local_with_monitor`. Use `EventBus::local_with_config_and_monitor` when the facade also needs custom settings; see the [user guide](doc/user_guide.md).
@@ -21,7 +19,7 @@ After an order transaction commits, the order service publishes `OrderCreated { 
 
 ```toml
 [dependencies]
-qubit-event-bus = "0.21"
+qubit-event-bus = "^0.22"
 ```
 
 ## Quick start
@@ -178,7 +176,7 @@ Both local providers bound queued and unsettled events per subscription (default
 
 Publication failures carry the original event ID, a structured cause, and `PublishEffect` in `PublishFailure`. The default `DuplicateRiskPolicy::Forbid` stops automatic retries when admission may have happened, even if a custom retry rule asks to continue. Encoded receivers check size before codec callbacks, then validate content type/schema through the codec. Validation requires exact matching by default; a codec may override `validate_metadata` for explicitly documented compatible formats or schema versions. See the [codec recovery guide](doc/user_guide.md#recover-a-stopped-encoded-subscription). Incompatible metadata, oversized input, or codec panic stops that subscription; repair the configuration or codec and create a new subscription to recover durable work.
 
-Run repository scripts and `.infra` commands from the root of a full Git checkout; crate archives do not include these tools. This crate supports the 0.21.x series. Codec registration rejects duplicate payload types; use `replace` when replacement is intentional. Provider delivery attempts remain separate from facade retries and unknown when the provider cannot establish them. See the [user guide](doc/user_guide.md) for capabilities, recovery, and limits.
+Run repository scripts and `.infra` commands from the root of a full Git checkout; crate archives do not include these tools. This crate supports the 0.22.x series. Codec registration rejects duplicate payload types; use `replace` when replacement is intentional. Provider delivery attempts remain separate from facade retries and unknown when the provider cannot establish them. See the [user guide](doc/user_guide.md) for capabilities, recovery, and limits.
 
 ## Learn more
 

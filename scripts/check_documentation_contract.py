@@ -132,7 +132,6 @@ def check(root, package_list):
     _print_errors(errors)
     ok = not errors
     ok = check_explicit_source_links(root) and ok
-    ok = check_migration_contract(root, package_list) and ok
     ok = check_guide_toc_contract(root) and ok
     return ok
 

@@ -1,6 +1,6 @@
-# Qubit Event Bus 设计文档（0.21.x）
+# Qubit Event Bus 设计文档（0.22.x）
 
-> 本文档以 `qubit-event-bus` 0.21.x 系列的实际源码为准。
+> 本文档以 `qubit-event-bus` 0.22.x 系列的实际源码为准。
 > 如果文档与代码出现分歧，以代码为准，并请修订本文档。
 > 英文版：[design.md](design.md)。
 >
@@ -202,7 +202,7 @@ payload。该异常路径可能泄漏二次 payload 持有的资源，泄漏量�
 
 ### 2.3 crate 元数据、feature 与外部依赖
 
-- 包名 `qubit-event-bus`，当前版本 `0.21.4`，edition 2024；当前工具链和 `rust-version` 均为 `1.100.1`（依据 `rust-toolchain.toml` 与 `Cargo.toml`）。
+- 包名 `qubit-event-bus`，当前版本 `0.22.0`，edition 2024；当前工具链和 `rust-version` 均为 `1.100.1`（依据 `rust-toolchain.toml` 与 `Cargo.toml`）。
 - features：
   - `discovery = ["qubit-spi/inventory"]`：启用 `inventory` 驱动的 provider
     自动登记（见 §6.4）。
@@ -1720,7 +1720,7 @@ wrapper 中的身份和效果；透明错误传播保留底层 source 链。
 
 ---
 
-`delivery_metrics()` 返回 `DeliveryMetricsSnapshot`；订阅返回带 subscription/subscriber ID 的 `SubscriptionDeliveryMetricsSnapshot`。预留、排队、running、settling、lane_waiting、尝试/重试/终止、完成/放弃、耗时与最老 owned 年龄均可观察。没有在途时间戳，或任一已捕获时间戳无法与采样时钟比较时，年龄不可用。`v0.21.4` 之后的源码变更（尚未分配给后续发行版）使指标快照只用于观察：年龄样本无效不会停止订阅、取消工作或发出诊断。快照不含 payload/token，不保存每键或每事件历史，跨线程不承诺事务一致。关闭后的 handle 保留最终订阅计数。observer 应经应用自己的有界非阻塞队列转出，panic 隔离不等于耗时隔离。恢复步骤和完整字段见[用户手册](user_guide.zh_CN.md#排查结算终止并恢复消费)及[迁移指南](migration.zh_CN.md#core-0214-之后的投递指标快照)。
+`delivery_metrics()` 返回 `DeliveryMetricsSnapshot`；订阅返回带 subscription/subscriber ID 的 `SubscriptionDeliveryMetricsSnapshot`。预留、排队、running、settling、lane_waiting、尝试/重试/终止、完成/放弃、耗时与最老 owned 年龄均可观察。没有在途时间戳，或任一已捕获时间戳无法与采样时钟比较时，年龄不可用。指标快照只用于观察：年龄样本无效不会停止订阅、取消工作或发出诊断。快照不含 payload/token，不保存每键或每事件历史，跨线程不承诺事务一致。关闭后的 handle 保留最终订阅计数。observer 应经应用自己的有界非阻塞队列转出，panic 隔离不等于耗时隔离。恢复步骤和完整字段见[用户手册](user_guide.zh_CN.md#排查结算终止并恢复消费)及[用户手册](user_guide.zh_CN.md)。
 
 ## 14. 并发不变量汇总
 
@@ -1852,14 +1852,14 @@ watchdog 使用 monotonic deadline，继承子进程 stdout/stderr，超时返�
 
 ## 16. 公开 API 稳定性
 
-0.21 将停机关闭错误历史限制为最早的 256 条记录。`len()` 和 `iter()`
+停机关闭错误历史最多保留最早的 256 条记录。`len()` 和 `iter()`
 描述保留样本；`total_count()`、`omitted_count()` 与 `is_truncated()` 描述完整数量。
 总数在 `u64::MAX` 饱和。限制的是记录数，不是 provider 错误自身大小或应用保留的快照；
 即使截断，shutdown 仍返回错误。没有 retry policy 的 retry rule/token 将成为配置错误，
 并在回调或 provider 工作前验证。Strict 异步 conformance 还要求新增
 `subscribe_cancellation` hook；完整 hook 字面量须初始化它，或使用 `..Default::default()`。
 `Diagnostic::AdmissionRejected` 新增 `subscription_id` 后，显式构造该变体或完整解构字段的
-调用方须补上此字段或使用 `..`；这些源码变化属于 0.21；不能作为 0.20.x 补丁无感发布。
+调用方须补上此字段或使用 `..`。
 
 以下类型构成需要谨慎演进的稳定边界：
 
@@ -1897,13 +1897,13 @@ SPI 输入结构使用私有字段、构造函数和访问器，避免新增字�
 - **异步 local 不参与 discovery**（§6.4）。
 - **`wait_for_idle` 依赖 provider**：不支持时返回 `IdleWaitUnsupported`，请用
   `wait_for_received_deliveries` 或业务层信号替代。
-- **`provider_attempt` 由 provider 决定，可能未知**：SPI 会传递 provider 能确认的非零次数。local 对每个已接纳的订阅副本从 `Some(1)` 开始，仅在成功 receive 后增加；fanout 副本独立计数，复用事件 ID 重新发布也从 1 开始。facade 本地重试不增加此值。`u32` 溢出后 local 保持未知（`None`），不回绕。对 `rs-event-bus-redis` 0.7 checkout（HEAD `1f62ce24142de09f77e2f83bbd9ecf4092f9bdb1`）的历史静态检查发现，同步和异步 fresh delivery 报告 `Some(1)`。恢复 delivery 会按 entry ID 查询详细 `XPENDING`；仅当结果恰有一行、entry ID 与当前 consumer owner 均匹配，且 count 非零并可表示为 `u32` 时，`stream_protocol::trusted_attempt` 才接受该次数。查询或校验失败时次数保持未知（`None`）。该 checkout 的 manifest 使用 core 0.21 路径依赖。这些是该源码 checkout 及其 manifest 的事实，不代表已发布 Redis 0.7 的 manifest/lock，也不是 Redis 集成执行结果。facade 本地重试仍单独记录在 `retry_attempt`。该次数不能证明恰好一次、业务完成或完整恢复历史。
+- **`provider_attempt` 由 provider 决定，可能未知**：SPI 会传递 provider 能确认的非零次数。local 对每个已接纳的订阅副本从 `Some(1)` 开始，仅在成功 receive 后增加；fanout 副本独立计数，复用事件 ID 重新发布也从 1 开始。facade 本地重试不增加此值。`u32` 溢出后 local 保持未知（`None`），不回绕。对 `rs-event-bus-redis` 0.7 checkout（HEAD `1f62ce24142de09f77e2f83bbd9ecf4092f9bdb1`）的历史静态检查发现，同步和异步 fresh delivery 报告 `Some(1)`。恢复 delivery 会按 entry ID 查询详细 `XPENDING`；仅当结果恰有一行、entry ID 与当前 consumer owner 均匹配，且 count 非零并可表示为 `u32` 时，`stream_protocol::trusted_attempt` 才接受该次数。查询或校验失败时次数保持未知（`None`）。facade 本地重试仍单独记录在 `retry_attempt`。该次数不能证明恰好一次、业务完成或完整恢复历史。
 - Async local 在注册 mailbox 前拒绝订阅 ID 耗尽。同步和异步 local 在 settlement token
   耗尽时保留可接收消息并返回结构化 receive 错误；不会回绕 token 计数或静默丢弃事件。
 
 ---
 
-*本文档随 `qubit-event-bus` 0.21.x 维护；修改 facade/SPI 行为时应同时更新本文档与 [英文版](design.md) 的对应章节。*
+*本文档随 `qubit-event-bus` 0.22.x 维护；修改 facade/SPI 行为时应同时更新本文档与 [英文版](design.md) 的对应章节。*
 
 ## Provider specification compile probe
 

@@ -1,6 +1,6 @@
 [package]
 name = "qubit-event-bus"
-version = "0.21.5"
+version = "0.22.0"
 edition = "2024"
 rust-version = "1.100.1"
 authors = ["Haixing Hu <starfish.hu@gmail.com>"]

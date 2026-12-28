@@ -2,7 +2,7 @@
 
 [中文 README](../README.zh_CN.md) · [English user guide](user_guide.md) · [API 文档](https://docs.rs/qubit-event-bus)
 
-本文适用于 `qubit-event-bus` 0.21.x 系列，要求 Rust 1.100.1 或更高版本。它面向在 Rust 应用中需要让多个模块响应同一业务事件的开发者；编写底层传递实现的开发者只需查阅[自己开发一种传递实现](#自己开发一种传递实现)。读到[检查发布结果](#检查发布结果)，就能在项目中接入内置的进程内事件总线；后面章节供你按需查阅消息元数据、顺序保证、失败处理、配置、异步用法和第三方实现。
+本文适用于 `qubit-event-bus` 0.22.x 系列，要求 Rust 1.100.1 或更高版本。它面向在 Rust 应用中需要让多个模块响应同一业务事件的开发者；编写底层传递实现的开发者只需查阅[自己开发一种传递实现](#自己开发一种传递实现)。读到[检查发布结果](#检查发布结果)，就能在项目中接入内置的进程内事件总线；后面章节供你按需查阅消息元数据、顺序保证、失败处理、配置、异步用法和第三方实现。
 
 ### Rust 版本与原子依赖
 
@@ -120,7 +120,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ```toml
 [dependencies]
-qubit-event-bus = "0.21"
+qubit-event-bus = "^0.22"
 ```
 
 下面沿用前面的订单场景。订单、审计、客户视图分属应用的不同模块，数据库访问对象由应用注入；`OrderRepository`、`AuditStore` 和 `CustomerViewStore` 代表应用连接实际存储的接口。接入分三步：定义共用的事件，在启动时注册两个订阅模块，在订单事务提交后发布事件。
@@ -313,7 +313,7 @@ API 中的 `provider` 指负责实际传递消息的后端实现，`local` 是�
 | `NoneAccepted(summary)` | 找到了处理方，但无人接收；查看跳过或拒绝原因。 |
 | `NoDestinations` | 没找到处理方；检查是否先完成订阅，主题名是否一致。 |
 | `OpaqueAccepted` | 消息传递实现说已接收，但不告诉你具体是哪些处理方。 |
-| [`SentUnconfirmed`](migration.zh_CN.md#未确认的发布回执v0214-之后的源码变更) | 该结果来自 core `v0.21.4` 之后的源码变更。发送尝试已经完成，但 provider 没有确认接纳。按事件 ID 对账；不要当成已拒绝，也不要自动重试。 |
+| `SentUnconfirmed` | 发送尝试已经完成，但 provider 没有确认接纳。按事件 ID 对账；不要当成已拒绝，也不要自动重试。 |
 | `Dropped` | 发布前的拦截规则主动丢弃了消息。 |
 
 ### 判断发布失败后能否重发
@@ -372,7 +372,7 @@ if let PublishAcknowledgement::DestinationAdmissions(destinations) = receipt.ack
 
 ### 预检拒绝与未确认发送
 
-`SentUnconfirmed` 来自 core `v0.21.4` 之后的源码变更，详见[迁移指南](migration.zh_CN.md#未确认的发布回执v0214-之后的源码变更)。选择 checked publish 行为时，要确认应用实际依赖的已发布版本是否包含这项变化。
+`SentUnconfirmed` 表示发送尝试已完成，但 provider 未确认接纳。按事件 ID 对账；不要将其视为拒绝，也不要自动重试。
 
 这两种条件需要 provider 报告每个目标的接纳情况。上面的订单示例使用 local，能提供这类回执；Redis 等不公开目标的 provider 会在发布前返回 `CheckedPublishError::UnsupportedVisibility { event_id, provider_id }`，不会运行拦截器、编码器或 SPI 发布，也不会增加发布指标。这是预检拒绝，本次没有发布。如果业务只要求 provider 接纳事件，应改用 `ProviderOrDestinationAccepted`：
 
@@ -549,7 +549,7 @@ let global = bus.delivery_metrics();
 eprintln!("subscription={per_subscription:?}, global={global:?}");
 ```
 
-总线快照提供 `reserved_receives`、`queued`、`running_handlers`、`settling`、`lane_waiting`（queued 的子集），以及结算尝试/重试/终止、完成/临时消息放弃计数、handler 与结算耗时的次数/总和/最大值、`oldest_owned_age`。没有在途时间戳，或任一已捕获时间戳无法与采样时钟比较时，年龄为 `None`。当前 `v0.21.4` 之后的源码变更（尚未分配给后续发行版）将指标读取限定为只读快照：年龄样本无效不会停止订阅、取消工作或发出诊断；后续有效采样仍可恢复年龄读数。请用 `terminal_failure()` 或异步 `run()` 结果检查真实停止原因，不要把年龄缺失当作生命周期失败。跨线程读取不保证所有字段构成同一个事务快照。关闭后的订阅 handle 保留最终计数，总线只保留聚合量，不建立每事件或每键的永久索引。数量上限也不是 Native payload 或 codec 分配的字节上限。
+总线快照提供 `reserved_receives`、`queued`、`running_handlers`、`settling`、`lane_waiting`（queued 的子集），以及结算尝试/重试/终止、完成/临时消息放弃计数、handler 与结算耗时的次数/总和/最大值、`oldest_owned_age`。没有在途时间戳，或任一已捕获时间戳无法与采样时钟比较时，年龄为 `None`。指标读取限定为只读快照：年龄样本无效不会停止订阅、取消工作或发出诊断；后续有效采样仍可恢复年龄读数。请用 `terminal_failure()` 或异步 `run()` 结果检查真实停止原因，不要把年龄缺失当作生命周期失败。跨线程读取不保证所有字段构成同一个事务快照。关闭后的订阅 handle 保留最终计数，总线只保留聚合量，不建立每事件或每键的永久索引。数量上限也不是 Native payload 或 codec 分配的字节上限。
 
 订单消费者停止后，保存原因与 `Diagnostic::SettlementFailed` / `SettlementStopped`，修正 provider、codec、容量或策略，关闭旧订阅，再用同一持久消费组建立新订阅。Redis 按配置认领尚在 PEL 的工作；已经 ACK 的消息不能仅凭失败记录恢复。local 重新订阅从空队列开始，需要应用补偿。异步 `run` 返回 `ReceiveError::Stopped`，再次运行同一个已停止 handle 不会清除原因。取消仍活跃的 `run` future 则只是暂停，owned 任务和计时状态会保留，可恢复 `run` 或交给 shutdown 接管。
 
@@ -1328,7 +1328,7 @@ let bus = AsyncEventBusRegistry::with_local()?.create(&config).await?;
 有些第三方 crate 支持自动登记。它在程序链接时把自己的定义放入一个目录，这项机制叫 `discovery`（发现）。这种情况下，应用启用 feature，并确保该 crate 被链接：
 
 ```toml
-qubit-event-bus = { version = "0.21", features = ["discovery"] }
+qubit-event-bus = { version = "^0.22", features = ["discovery"] }
 qubit-spi = "0.14"
 # 再加入所选 provider crate 的实际包名和版本。
 ```
@@ -1358,7 +1358,7 @@ let bus = registry.create(&EventBusConfig::default())?;
 
 以下是同步和异步 provider 实际返回的 `EventBusCapabilities`：
 
-| 能力 | local（core 0.21） | Redis Streams（provider 0.7） |
+| 能力 | local（core 0.22） | Redis Streams（provider 0.7） |
 | --- | --- | --- |
 | `payload_modes` | `Native` | `Encoded`，须注册 codec |
 | `durability` | `Ephemeral` | `Durable` |
@@ -1863,7 +1863,7 @@ println!(
 );
 ```
 
-`enqueued` 是进入队列的条数；`published` 是成功取得回执的次数，其中也包括拦截器丢弃，不代表处理函数完成。没有并发更新且计数未饱和时，`queue_full()` 等于三个拒绝原因计数之和。各计数独立读取，运行中的快照不是同一时刻的一致视图；计数在 `u64::MAX` 饱和，达到饱和后求和将不再精确。`admission_accepted()`、`admission_partially_accepted()`、`admission_none_accepted()`、`admission_no_destinations()`、`admission_opaque_accepted()`、`admission_sent_unconfirmed()` 和 `admission_dropped()` 分类发布回执；未确认发送计数独立于 opaque 接纳，opaque 接纳也不表示已知目标数。`admission_sent_unconfirmed()` 是 `v0.21.4` 之后加入的源码 API（提交 `be543af3eb7dccee9b78dbae1b325e6f6de68284`），尚未分配给后续发行版。
+`enqueued` 是进入队列的条数；`published` 是成功取得回执的次数，其中也包括拦截器丢弃，不代表处理函数完成。没有并发更新且计数未饱和时，`queue_full()` 等于三个拒绝原因计数之和。各计数独立读取，运行中的快照不是同一时刻的一致视图；计数在 `u64::MAX` 饱和，达到饱和后求和将不再精确。`admission_accepted()`、`admission_partially_accepted()`、`admission_none_accepted()`、`admission_no_destinations()`、`admission_opaque_accepted()`、`admission_sent_unconfirmed()` 和 `admission_dropped()` 分类发布回执；未确认发送计数独立于 opaque 接纳，opaque 接纳也不表示已知目标数。`admission_sent_unconfirmed()` 统计 `SentUnconfirmed` 回执，不代表 provider 投递或业务完成。
 
 ### 停机时排空队列
 
@@ -1898,7 +1898,7 @@ worker 完成状态包含资源清理，也包含 observer 捕获对象的析构
 
 先停止业务入口，在期限内关闭通知来源，并保留订阅句柄；然后从最外层应用关闭流程调用 `try_shutdown`，异步路径调用同文件的 `try_shutdown_async`。只有第一次调用方 deadline 到期时，helper 才会使用 `Graceful` 再重试一次，等待时间分别为 2 秒和 1 秒。首次返回报告（包括 provider 的 `TimedOut` outcome）会完整保留；第二次调用方超时则作为 `ShutdownError::TimedOut` 返回。helper 不保证 provider 队列中的消息都已排空。
 
-下面编译的 helper 会通过 `shutdown_report()` 读取缓存报告；这要求源码或包含 `v0.21.4` tag 之后该变更的发行版。使用 `v0.21.4` 时，应保留并返回原始停机错误（包括 `ShutdownError::SubscriptionClose`），并省略读取缓存报告的分支。
+下面编译的 helper 会通过 `shutdown_report()` 读取缓存报告。没有缓存报告时，仍须保留并返回原始停机错误（包括 `ShutdownError::SubscriptionClose`）。
 
 <!-- event-bus-source: tests/fixtures/documentation_consumer/src/bounded_shutdown.rs -->
 ```rust
@@ -2018,7 +2018,7 @@ pub async fn observe_shutdown_ticket(
 
 这项保护会在每次 poll 时执行，而不只检查 future 创建时的上下文。如果外部任务先 poll `ticket.wait_async()` 得到 `Pending`，之后同一个 future 被移到该总线拥有的 callback 或 worker 中再次 poll，该次 poll 会返回 `WouldDeadlock`。若此前的 poll 已登记 waker，future 返回错误时会立即退出并释放该登记，不需要调用方再显式 drop；保留同一个 ticket，等 callback 返回后再由外部生命周期任务等待即可。`AsyncEventBus::wait_for_received_deliveries` 也会在每次 poll 检查当前总线；挂起中的等待若在同一 async bus 拥有的工作中再次 poll，会返回 `LifecycleError::WouldDeadlock`。
 
-下面示例在 receiver 关闭错误后读取 `shutdown_report()`；这要求源码或包含 `v0.21.4` tag 之后加入此 API 的发行版。使用 `v0.21.4` 时，应保留并传播原始 `SubscriptionClose` 错误，并省略缓存报告分支。
+下面示例在 receiver 关闭错误后读取 `shutdown_report()`。没有缓存报告时，仍须保留并传播原始 `SubscriptionClose` 错误。
 
 ```rust
 use std::time::Duration;
@@ -2051,7 +2051,7 @@ match ticket.wait(Some(Duration::from_secs(2))) {
 
 如果 IoC 容器把“停止”和“等待”分成两个回调，可在 stop 回调中调用 `request_shutdown`，并把返回的 ticket 保存在共享状态里；wait 回调再执行 `ticket.wait_async().await`。容器取消 wait future 时，保留同一个 `EventBusShutdown` 并再次轮询 `wait_async` 即可：取消只移除 waker 注册，不会取消停机。如果等待返回错误，先读取 `bus.shutdown_report()`，再传播原始错误；`None` 表示当前还未发布报告，读取不会驱动清理。例如先保存 `let result = ticket.wait_async().await;`，记录可用报告中的 outcome、已知放弃数和 provider 不确定性，然后原样返回其中的 `error`。execution-services 的 [IoC fixture](https://github.com/qubit-ltd/rs-execution-services/blob/main/tests/fixtures/ioc_application_consumer/src/managed_event_bus.rs) 用于展示 stop/wait 回调分离、共享状态保留 ticket 和取消后的继续观察。本指南中已编译的 `observe_shutdown_ticket` 示例给出了完整的等待错误分支，包括读取报告并返回原始错误。等待期间应让共享状态继续持有 ticket；它可重复观察，但没有实现 `Clone`。
 
-`shutdown_report()` 是 `v0.21.4` 发布 tag 之后加入的源码 API（本 checkout 中的提交为 `4eb5b65`）。`Some(report)` 表示 provider shutdown 已完成并发布结果，即使 receiver 清理同时返回关闭错误也是如此。`None` 仅表示读取时尚未发布报告；它不是停机结果，读取也不会开始或推进清理。
+`shutdown_report()`。`Some(report)` 表示 provider shutdown 已完成并发布结果，即使 receiver 清理同时返回关闭错误也是如此。`None` 仅表示读取时尚未发布报告；它不是停机结果，读取也不会开始或推进清理。
 
 `Ok(ShutdownReport)` 表示 provider 返回了一份报告；在把清理视为成功前，应先检查报告。本示例仅接受 `ShutdownOutcome::Complete` 且 `known_abandoned_deliveries == 0`。provider 返回 `ShutdownOutcome::TimedOut` 或存在已知放弃的投递时，会生成包含完整报告的 IoC 清理诊断。这与 `ShutdownError::TimedOut` 不同，后者表示调用方观察期限已到。`provider_may_have_abandoned_deliveries` 表示存在不确定性，单独出现时既不能证明消息已丢弃，也不会让本策略失败。本示例将报告写入 stderr；应用可以改用结构化日志，并自行决定对已知丢弃的容忍策略。
 
@@ -2088,13 +2088,13 @@ provider 支持 `wait_for_idle` 时，`Idle` 表示 provider 根据自己的队�
 
 ### 异步总线的停机流程
 
-这里说明的零预算 receiver 关闭规则来自 `v0.21.4` 之后的源码变更，适用于包含该变更的源码 checkout，以及后续包含它的发行版。Graceful 停机会先关闭新接纳并通知活动 runner 停止，再于轮询非空 receiver 关闭批次前检查当前调用的 deadline。零超时会返回 `ShutdownError::TimedOut`，且不会启动该批次。应用继续轮询活动 runner 时，runner 可在 shutdown 调用返回后结束接收并关闭自己的 receiver。receiver 批次为空时仍可进入 runner 和 provider 清理阶段；这些阶段需要等待时也可能超时。空批次不会跳过 provider shutdown。详见[迁移说明](migration.zh_CN.md#core-0214-之后的异步零预算停机)。
+零预算 receiver 关闭规则如下。Graceful 停机会先关闭新接纳并通知活动 runner 停止，再于轮询非空 receiver 关闭批次前检查当前调用的 deadline。零超时会返回 `ShutdownError::TimedOut`，且不会启动该批次。应用继续轮询活动 runner 时，runner 可在 shutdown 调用返回后结束接收并关闭自己的 receiver。receiver 批次为空时仍可进入 runner 和 provider 清理阶段；这些阶段需要等待时也可能超时。空批次不会跳过 provider shutdown。
 
 异步发布回调（包括发布拦截器和终结发布错误处理器）在发布总线的 poll 作用域中运行。在回调中直接等待同一总线的 `shutdown` 或调用 `wait_for_received_deliveries`，会返回 `LifecycleError::WouldDeadlock`；即使当前没有已接收投递，等待检查也采用保守保护。回调返回后，由应用生命周期任务驱动停机。操作另一条总线不会触发该保护。此 poll 作用域检查不检测独立 spawn 任务之间任意的依赖环。
 
 应用运行期间要持续驱动异步 `run`。收到停止信号后，结束该 `run` future，直接驱动有界总线停机。不要在停机 helper 前无期限等待 `close().await`：总线停机会接管保留的 session，并应用 Graceful deadline。下面的 `handler` 与 `shutdown_signal` 由应用提供，流程放在后台任务中。
 
-下面示例在 `SubscriptionClose` 后读取 `shutdown_report()`；这要求源码或包含 `v0.21.4` tag 之后加入此 API 的发行版。使用 `v0.21.4` 时，应保留并传播原始错误，并省略缓存报告分支：
+下面示例在 `SubscriptionClose` 后读取 `shutdown_report()`。没有缓存报告时，仍须保留并传播原始错误：
 
 ```rust
 use std::time::Duration;
@@ -2163,7 +2163,7 @@ python3 scripts/run_conformance_watchdog.py --timeout-seconds 30 --label notific
 | `IdleWaitUnsupported` | 所用实现不能报告整个主题是否空闲；可以由业务代码记录完成状态，不能把总线已取到的工作当作全部工作。 |
 | 平稳关闭超时 | 查是否有处理函数或底层读写一直没返回、是否还有未完成的消息；稍后再获取关闭结果。 |
 
-用 `observe_diagnostics` 可登记一个接收内部问题通知的回调。保留返回的 `DiagnosticObserverHandle`，回调才会被后续 observer 快照选中。丢弃句柄后新快照不会再选中它，但已经选中回调的快照仍可能在 drop 返回后调用回调，并在快照释放前保留其捕获对象；drop 不会等待回调结束。一次发布可能为多个诊断（包括多个被拒绝目标）复用同一快照。关闭回调可能访问的资源前，应停止诊断来源并等待应用管理的在途操作完成，或让回调访问应用可关闭状态；不要在回调中等待它自身结束。回调会占用触发问题的线程，应尽快返回。`Diagnostic::AdmissionRejected` 同时携带逻辑身份 `subscriber_id` 和被拒绝实例的 `subscription_id`，可以区分逻辑名称相同的订阅。显式构造该变体或完整解构字段的调用方须补充实例 ID，或用 `..` 忽略新增字段；该源码变更随 core 0.21.0 发布。`publish_metrics()` 统计发布尝试和 provider 报告的接纳结果。`cancelled` 统计已经首次轮询、随后在返回前被丢弃的异步发布 future；这不表示 provider 没有接纳事件，因为调用被丢弃时事件可能已经接纳。它不统计消息接收或业务写入成功次数。日志建议同时记录订单 ID、事件 ID、逻辑处理方 ID 和订阅实例 ID、重试次数及最终错误。
+用 `observe_diagnostics` 可登记一个接收内部问题通知的回调。保留返回的 `DiagnosticObserverHandle`，回调才会被后续 observer 快照选中。丢弃句柄后新快照不会再选中它，但已经选中回调的快照仍可能在 drop 返回后调用回调，并在快照释放前保留其捕获对象；drop 不会等待回调结束。一次发布可能为多个诊断（包括多个被拒绝目标）复用同一快照。关闭回调可能访问的资源前，应停止诊断来源并等待应用管理的在途操作完成，或让回调访问应用可关闭状态；不要在回调中等待它自身结束。回调会占用触发问题的线程，应尽快返回。`Diagnostic::AdmissionRejected` 同时携带逻辑身份 `subscriber_id` 和被拒绝实例的 `subscription_id`，可以区分逻辑名称相同的订阅。显式构造该变体或完整解构字段的调用方须补充实例 ID，或用 `..` 忽略新增字段；该 API 可用于 core 0.22.0。`publish_metrics()` 统计发布尝试和 provider 报告的接纳结果。`cancelled` 统计已经首次轮询、随后在返回前被丢弃的异步发布 future；这不表示 provider 没有接纳事件，因为调用被丢弃时事件可能已经接纳。它不统计消息接收或业务写入成功次数。日志建议同时记录订单 ID、事件 ID、逻辑处理方 ID 和订阅实例 ID、重试次数及最终错误。
 
 停机时的关闭错误历史保留最早 256 条详细记录。`SubscriptionCloseErrors::len()` 和 `iter()` 只描述保留样本；`total_count()`、`omitted_count()` 与 `is_truncated()` 描述完整数量。即使截断，shutdown 仍返回错误，source 指向首个保留错误。此限制只约束记录数，不约束单条 provider 错误的大小或应用保留的快照；需要完整归档时，应在显式关闭订阅时记录每条错误。
 
@@ -2177,24 +2177,6 @@ provider 报告投递缺口后，订阅默认停止接收。同步 API 可通过
 
 只有 provider 能提供逐目标回执（如 local）时，才使用 `publish_checked(request, AdmissionRequirement::AtLeastOneAccepted)`。Redis 应选择 `ProviderOrDestinationAccepted`；逐目标条件会在发布前返回 `UnsupportedVisibility`。可见 provider 的条件不满足时，`CheckedPublishError::Admission` 保留完整回执；部分目标已接纳时重试可能造成重复。provider 接纳不等于 handler 完成、磁盘 fsync 或业务写入成功。同步订阅每个占用一个协调线程，默认上限为 256，应按订阅规模配置容量。
 
-
-### 从 0.20 迁移到 0.21
-
-请同步升级 core 依赖和受影响调用点。以下版本说明区分 registry 发行版与源码变更；本地 path 构建不能证明某个 provider 发行版兼容。
-
-本节列出的 API 要求均可在带标签的 [core 0.21.1 源码](https://github.com/qubit-ltd/rs-event-bus/tree/v0.21.1)中确认；headers 限额条目标明了具体在 0.21.1 引入的变更。应用升级时仍须核对所用的精确版本，尤其是后续仅存在于源码中的说明。
-
-- **Core 0.21.1 — facade headers 限额。** [v0.21.1 发布源码](https://github.com/qubit-ltd/rs-event-bus/tree/v0.21.1) 将默认值设为 1,024 项及 key/value UTF-8 累计 65,536 字节。应用需要更大边界时可配置 `EventBusFacadeConfig::with_header_limits(...)`。发布超限返回 `PublishError::Headers`；接收会在解码或调用 handler 前以 `SubscriptionStopReason::Headers` 停止。`SubscriptionStopReason` 是穷尽 enum，穷尽匹配须增加该变体。此限额不改变编码载荷限额或 provider transport 限额。
-
-- 构造 `Diagnostic::AdmissionRejected` 时须提供真实 `subscription_id`；完整解构须添加该字段或使用 `..`。
-- 构造 `ReceiveError::DeadLetterForwardFailed` 时须提供新的 `source`，完整解构也须处理该字段；只匹配部分字段时可用 `..`。本手册前面的死信失败说明展示了如何遍历错误链、读取 `qubit_retry::RetryError<DeadLetterForwardError>` 元数据。应用应直接依赖 `qubit-retry`；core 不会重新导出它。
-- 完整 `AsyncConformanceHooks` 字面量须设置 `subscribe_cancellation` 或使用 `..Default::default()`。Strict provider 须提供 fixture：取消一个已部分分配且仍 pending 的订阅，并证明资源可复用。
-- `SubscriptionCloseErrors::len()` 与 `iter()` 最多暴露 256 条保留样本；聚合数量使用 `total_count()`、`omitted_count()` 和 `is_truncated()`。
-- 没有 `retry_policy` 的 `retry_rule` 或 `retry_cancellation_token` 会在请求构造及 facade 执行时被拒绝。请添加显式策略或删除未使用的 rule/token。
-- local 发布前拒绝改用 `SpiError::Publish`；匹配旧 `SpiError::Operation` 的调用方应检查 `kind()`、`retryable()` 和 `publish_effect()`。
-- **Registry 发行版与本地 checkout。** 已发布的 [Redis 0.7 manifest 和 lock](https://github.com/qubit-ltd/rs-event-bus-redis/tree/v0.7.0) 及 [task 0.10 manifest 和 lock](https://github.com/qubit-ltd/rs-task/tree/v0.10.0) 记录了面向 core 0.20 的发行依赖图；这是历史 registry 发行版证据，不代表当前 checkout 的兼容性。本指南核对的 Redis 0.7 是另一个源码版本，其 manifest 使用 core 0.21 路径依赖。[rs-ioc fixture](https://github.com/qubit-ltd/rs-ioc/tree/main) 和 [execution-services IoC fixture](https://github.com/qubit-ltd/rs-execution-services/blob/main/tests/fixtures/ioc_application_consumer/src/managed_event_bus.rs) 是源码示例，不是已发布的兼容声明。本地 path 图不能证明 registry 发行版兼容；发布支持需要消费者发行版依赖对应 registry 版本并经过测试。
-- **本地 consumer fixture。** 在 crate 根目录运行 `python3 -B scripts/check_consumer_fixtures.py`，编译并测试 `tests/fixtures/` 下由本仓库维护的 consumer fixture。它们只依赖本 crate 和上游依赖。
-- 后续源码变更使投递指标快照只用于观察；该变更晚于 `v0.21.4`，尚无对应发行标签。升级到包含它的发行版后，应把 `oldest_owned_age == None` 视为样本不可用，并通过 `terminal_failure()` 或异步 `run()` 判断订阅是否停止。详见[迁移指南](migration.zh_CN.md#core-0214-之后的投递指标快照)。
 
 ## 边界与实践清单
 

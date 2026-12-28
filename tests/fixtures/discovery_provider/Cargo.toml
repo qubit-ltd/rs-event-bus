@@ -7,5 +7,5 @@ publish = false
 [workspace]
 
 [dependencies]
-qubit-event-bus = { features = ["discovery"] , path = "../../..", version = "^0.21" }
+qubit-event-bus = { features = ["discovery"] , path = "../../..", version = "^0.22" }
 qubit-spi = { version = "^0.15", features = ["inventory"] }
