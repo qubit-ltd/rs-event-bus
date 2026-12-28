@@ -570,3 +570,172 @@ pub(super) fn close_mailbox(shared: &AsyncLocalShared, mailbox: &Arc<AsyncMailbo
     shared.changed.notify_all();
     release_events(discarded);
 }
+
+#[cfg(test)]
+mod graceful_retry_tests {
+    use std::any::TypeId;
+    use std::future::Future;
+    use std::num::NonZeroUsize;
+    use std::sync::Arc;
+    use std::task::Context;
+    use std::task::Poll;
+    use std::task::Waker;
+    use std::time::Duration;
+    use std::time::SystemTime;
+
+    use qubit_clock::ManualMonotonicClock;
+    use qubit_clock::ManualTimer;
+    use qubit_clock::MonotonicClock;
+
+    use super::AsyncLocalEventBusSpi;
+    use crate::local::LocalEventBusConfig;
+    use crate::model::EventId;
+    use crate::model::ProviderOptions;
+    use crate::model::StartPosition;
+    use crate::model::SubscriberId;
+    use crate::model::SubscriptionDurability;
+    use crate::spi::AsyncEventBusSpi;
+    use crate::spi::DeliveryDisposition;
+    use crate::spi::OutboundMessage;
+    use crate::spi::ReceiveOutcome;
+    use crate::spi::ShutdownMode;
+    use crate::spi::SpiSubscriptionRequest;
+    use crate::spi::TopicAddress;
+    use crate::spi::TransportPayload;
+    use qubit_id::Id;
+
+    fn ready<F: Future>(future: F) -> F::Output {
+        match std::pin::pin!(future).poll(&mut Context::from_waker(Waker::noop())) {
+            Poll::Ready(value) => value,
+            Poll::Pending => panic!("operation must complete immediately"),
+        }
+    }
+
+    #[test]
+    fn test_async_local_graceful_retry_preserves_reservations() {
+        let clock = Arc::new(ManualMonotonicClock::new());
+        let timer = Arc::new(ManualTimer::from_clock(&clock));
+        let weight = NonZeroUsize::new(3).expect("positive weight");
+        let config = LocalEventBusConfig::new()
+            .max_total_outstanding(1)
+            .max_total_outstanding_weight_bytes(weight);
+        let spi = AsyncLocalEventBusSpi::with_timer(&config, timer).expect("valid config");
+        let monitor = spi.capacity_monitor();
+        let topic = TopicAddress::new("local.graceful.retry").expect("valid topic");
+        let request = SpiSubscriptionRequest::new(
+            Id::new(1),
+            topic.clone(),
+            SubscriberId::new("graceful-retry").expect("valid subscriber"),
+            None,
+            SubscriptionDurability::Ephemeral,
+            StartPosition::New,
+            ProviderOptions::default(),
+            TypeId::of::<String>(),
+        );
+        let mut receiver = ready(spi.subscribe(request)).expect("subscription");
+        let message = OutboundMessage::new(
+            topic,
+            EventId::new("graceful-retry-event").expect("valid event ID"),
+            SystemTime::UNIX_EPOCH,
+            Default::default(),
+            None,
+            None,
+            TransportPayload::Native(Arc::new(String::from("payload"))),
+        )
+        .with_native_payload_weight_bytes(weight);
+        let _ = ready(spi.publish(message)).expect("event admitted");
+        let ReceiveOutcome::Message(mut delivery) = ready(receiver.receive(Duration::ZERO)).expect("receive") else {
+            panic!("published event must be received");
+        };
+        let event_id = delivery.id().clone();
+        let token = delivery.take_settlement().expect("settlement token");
+        assert_eq!(1, monitor.snapshot().outstanding_count);
+        assert_eq!(3, monitor.snapshot().outstanding_weight_bytes);
+
+        let mut graceful = std::pin::pin!(spi.shutdown(ShutdownMode::Graceful {
+            timeout: Duration::from_secs(10),
+        }));
+        assert!(graceful.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending());
+        assert_eq!(Duration::ZERO, clock.now().elapsed_since_origin());
+
+        ready(receiver.settle(&token, DeliveryDisposition::Retry)).expect("Retry preserves delivery");
+        assert_eq!(1, monitor.snapshot().outstanding_count);
+        assert_eq!(3, monitor.snapshot().outstanding_weight_bytes);
+        let ReceiveOutcome::Message(mut retried) = ready(receiver.receive(Duration::ZERO)).expect("retry receive")
+        else {
+            panic!("retried event must be delivered");
+        };
+        assert_eq!(&event_id, retried.id(), "Retry keeps the event identity");
+        let retry_token = retried.take_settlement().expect("new settlement token");
+        assert!(
+            ready(receiver.settle(&token, DeliveryDisposition::Accept))
+                .expect_err("old token cannot settle redelivery")
+                .kind()
+                == "invalid_settlement_token"
+        );
+        ready(receiver.settle(&retry_token, DeliveryDisposition::Accept)).expect("Accept succeeds");
+        assert_eq!(0, monitor.snapshot().outstanding_count);
+        assert_eq!(0, monitor.snapshot().outstanding_weight_bytes);
+        assert!(matches!(
+            graceful.as_mut().poll(&mut Context::from_waker(Waker::noop())),
+            Poll::Ready(Ok(crate::spi::ShutdownOutcome::Complete)),
+        ));
+    }
+
+    #[test]
+    fn test_async_local_graceful_retry_rejects_cleared_token() {
+        let clock = Arc::new(ManualMonotonicClock::new());
+        let timer = Arc::new(ManualTimer::from_clock(&clock));
+        let weight = NonZeroUsize::new(3).expect("positive weight");
+        let config = LocalEventBusConfig::new()
+            .max_total_outstanding(1)
+            .max_total_outstanding_weight_bytes(weight);
+        let spi = AsyncLocalEventBusSpi::with_timer(&config, timer).expect("valid config");
+        let monitor = spi.capacity_monitor();
+        let topic = TopicAddress::new("local.graceful.retry.cleared").expect("valid topic");
+        let request = SpiSubscriptionRequest::new(
+            Id::new(2),
+            topic.clone(),
+            SubscriberId::new("graceful-retry-cleared").expect("valid subscriber"),
+            None,
+            SubscriptionDurability::Ephemeral,
+            StartPosition::New,
+            ProviderOptions::default(),
+            TypeId::of::<String>(),
+        );
+        let mut receiver = ready(spi.subscribe(request)).expect("subscription");
+        let message = OutboundMessage::new(
+            topic,
+            EventId::new("graceful-retry-cleared-event").expect("valid event ID"),
+            SystemTime::UNIX_EPOCH,
+            Default::default(),
+            None,
+            None,
+            TransportPayload::Native(Arc::new(String::from("payload"))),
+        )
+        .with_native_payload_weight_bytes(weight);
+        let _ = ready(spi.publish(message)).expect("event admitted");
+        let ReceiveOutcome::Message(mut delivery) = ready(receiver.receive(Duration::ZERO)).expect("receive") else {
+            panic!("published event must be received");
+        };
+        let token = delivery.take_settlement().expect("settlement token");
+        let mut graceful = std::pin::pin!(spi.shutdown(ShutdownMode::Graceful {
+            timeout: Duration::from_secs(10),
+        }));
+        assert!(graceful.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending());
+
+        ready(receiver.close()).expect("receiver close clears outstanding work");
+        assert_eq!(0, monitor.snapshot().outstanding_count);
+        assert_eq!(0, monitor.snapshot().outstanding_weight_bytes);
+        let error = ready(receiver.settle(&token, DeliveryDisposition::Retry)).expect_err("cleared token is invalid");
+        assert_eq!("invalid_settlement_token", error.kind());
+        assert!(matches!(
+            ready(receiver.receive(Duration::ZERO)).expect("closed receiver reports closed"),
+            ReceiveOutcome::Closed,
+        ));
+        assert!(matches!(
+            graceful.as_mut().poll(&mut Context::from_waker(Waker::noop())),
+            Poll::Ready(Ok(crate::spi::ShutdownOutcome::Complete)),
+        ));
+    }
+}
