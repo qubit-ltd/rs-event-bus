@@ -124,14 +124,16 @@ impl SettlementRetryState {
         if elapsed >= self.config.max_elapsed() {
             return SettlementRetryDecision::Stop(SettlementTermination::DeadlineExceeded);
         }
-        let exponent = self.attempts.saturating_sub(1).min(31);
-        let delay = self
-            .config
-            .initial_backoff()
-            .saturating_mul(1u32 << exponent)
-            .min(self.config.max_backoff());
         let remaining = self.config.max_elapsed().saturating_sub(elapsed);
-        SettlementRetryDecision::RetryAfter(delay.min(remaining))
+        let limit = self.config.max_backoff().min(remaining);
+        let mut delay = self.config.initial_backoff().min(limit);
+        for _ in 0..self.attempts.saturating_sub(1) {
+            delay = delay.saturating_mul(2).min(limit);
+            if delay == limit {
+                break;
+            }
+        }
+        SettlementRetryDecision::RetryAfter(delay)
     }
 }
 
@@ -273,6 +275,32 @@ mod tests {
         );
     }
 
+    /// A one-nanosecond remainder clips the wait and the deadline rejects the
+    /// next provider invocation.
+    #[test]
+    fn test_deadline_clips_wait_to_one_nanosecond() {
+        let config = create_test_config(
+            2,
+            Duration::from_secs(1),
+            Duration::from_millis(10),
+            Duration::from_secs(1),
+        );
+        let mut state = SettlementRetryState::new(config);
+        assert_eq!(state.admit_attempt(Duration::ZERO), Ok(1));
+        assert_eq!(
+            state.after_error(
+                &create_test_error("transient", Some(true)),
+                Duration::from_secs(1) - Duration::from_nanos(1),
+            ),
+            SettlementRetryDecision::RetryAfter(Duration::from_nanos(1))
+        );
+        assert_eq!(
+            state.admit_attempt(Duration::from_secs(1)),
+            Err(SettlementTermination::DeadlineExceeded)
+        );
+        assert_eq!(state.attempts(), 1);
+    }
+
     /// Admission rejects an already expired first attempt without incrementing.
     #[test]
     fn test_deadline_disallows_first_attempt() {
@@ -321,17 +349,74 @@ mod tests {
         }
     }
 
-    /// The exponent caps at 31 and multiplication saturates for extreme
-    /// durations.
+    /// The default policy retains its established retry sequence.
+    #[test]
+    fn test_default_backoff_sequence() {
+        let mut state = SettlementRetryState::new(SettlementRetryConfig::default());
+        for expected_delay in [10, 20, 40, 80] {
+            state
+                .admit_attempt(Duration::ZERO)
+                .expect("attempt must fit default budget");
+            assert_eq!(
+                state.after_error(&create_test_error("transient", Some(true)), Duration::ZERO),
+                SettlementRetryDecision::RetryAfter(Duration::from_millis(expected_delay))
+            );
+        }
+        state.admit_attempt(Duration::ZERO).expect("fifth attempt fits");
+        assert_eq!(
+            state.after_error(&create_test_error("transient", Some(true)), Duration::ZERO),
+            SettlementRetryDecision::Stop(SettlementTermination::AttemptsExhausted)
+        );
+    }
+
+    /// A 34-attempt policy keeps exact growth beyond exponent 31 and clips
+    /// each retry against its configured maximum and elapsed budget.
+    #[test]
+    fn test_backoff_exceeds_thirty_one_within_policy() {
+        let config = create_test_config(
+            34,
+            Duration::from_secs(20),
+            Duration::from_nanos(1),
+            Duration::from_secs(10),
+        );
+        let mut state = SettlementRetryState::new(config);
+        let mut elapsed = Duration::ZERO;
+        for expected_attempt in 1..=33 {
+            assert_eq!(state.admit_attempt(elapsed), Ok(expected_attempt));
+            let expected_nanos = 1u64 << (expected_attempt - 1);
+            let delay = match state.after_error(&create_test_error("transient", Some(true)), elapsed) {
+                SettlementRetryDecision::RetryAfter(delay) => delay,
+                decision => panic!("attempt {expected_attempt} must retry, got {decision:?}"),
+            };
+            assert_eq!(delay, Duration::from_nanos(expected_nanos));
+            if expected_attempt == 32 {
+                assert_eq!(delay, Duration::from_nanos(2_147_483_648));
+                elapsed += delay;
+                assert_eq!(elapsed, Duration::from_nanos(4_294_967_295));
+                continue;
+            }
+            if expected_attempt == 33 {
+                assert_eq!(elapsed, Duration::from_nanos(4_294_967_295));
+                assert_eq!(delay, Duration::from_nanos(4_294_967_296));
+            }
+            elapsed += delay;
+        }
+    }
+
+    /// Exponential backoff safely saturates for extreme durations and attempts.
     #[test]
     fn test_backoff_is_saturating() {
         let config = create_test_config(u32::MAX, Duration::MAX, Duration::from_nanos(1), Duration::MAX);
         let mut state = SettlementRetryState::new(config);
-        for attempts in [32, 33, u32::MAX - 1] {
+        for (attempts, expected_delay) in [
+            (32, Duration::from_nanos(1u64 << 31)),
+            (33, Duration::from_nanos(1u64 << 32)),
+            (u32::MAX - 1, Duration::MAX),
+        ] {
             state.attempts = attempts;
             assert_eq!(
                 state.after_error(&create_test_error("transient", Some(true)), Duration::ZERO),
-                SettlementRetryDecision::RetryAfter(Duration::from_nanos(1u64 << 31))
+                SettlementRetryDecision::RetryAfter(expected_delay)
             );
         }
         let config = create_test_config(u32::MAX, Duration::MAX, Duration::MAX, Duration::MAX);
