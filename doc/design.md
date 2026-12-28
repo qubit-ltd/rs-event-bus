@@ -1616,7 +1616,14 @@ application cannot be attached to this internal request. Use
 `LocalEventBusConfig::new()` with the weight budget disabled to retain the queue
 count limits and use same-bus dead-letter subscriptions. When weight accounting
 is enabled, the application manages terminal failure records and acknowledges
-them after storing them.
+them after storing them. With `AckMode::Manual` alone, a handler failure has no
+retry policy and follows the default failure path (local rejects it). An explicit
+policy retries it, and ordinary bounded exhaustion becomes `Reject`. A panic in a
+`retry_rule` callback is a separate `Requeue` exception. Local queues and
+reservations are process-local. Cross-process recovery needs a replayable persistent
+handoff established before relying on local. See the [manual failure-recording
+workflow in the user guide](user_guide.md#record-failures-with-a-local-weight-budget)
+for both subscription forms.
 
 For a valid publish, sync and async local providers rotate the first destination
 attempted per topic through the current subscription IDs in ascending order,

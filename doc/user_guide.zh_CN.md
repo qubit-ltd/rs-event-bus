@@ -632,7 +632,7 @@ let subscription = bus.subscribe(request, handler)?;
 | --- | --- | --- |
 | 过滤事件 | `filter` | 总线取到消息后、处理函数运行前，查看事件内容并决定是否跳过。在 local 上，被跳过的消息在发布回执里仍是 `Accepted`；跳过不等于拒绝。示例见[需要拦截或过滤消息时](#需要拦截或过滤消息时)。 |
 | 由处理函数决定何时确认 | `ack_mode(AckMode::Manual)` | 写入业务数据后调用 `delivery.acknowledgement().ack()`；处理失败可调用 `nack()`。未作决定就返回会被视为失败。示例见[由处理函数决定何时确认](#由处理函数决定何时确认)。 |
-| 失败后重试 | `retry_policy`，可配 `retry_rule` / `retry_cancellation_token` | 重试次数和间隔由策略决定；没有 policy 的 rule 或取消 token 会在构造请求或调用 facade 回调/provider 操作前被拒绝。使用这些类型时需直接依赖 `qubit-retry = "0.26"`。示例见[数据库写入失败后自动重试](#数据库写入失败后自动重试)。 |
+| 失败后重试 | `retry_policy`，可配 `retry_rule` / `retry_cancellation_token` | 重试次数和间隔由策略决定；没有 policy 的 rule 或取消 token 会在构造请求或调用 facade 回调/provider 操作前被拒绝。使用这些类型时需直接依赖 `qubit-retry = "^0.27"`。示例见[数据库写入失败后自动重试](#数据库写入失败后自动重试)。 |
 | 失败后选择动作 | `error_handler` | 可要求重试、重新放回队列、转入失败消息主题或放弃；重新入队需要所用实现支持。 |
 | 保存最终处理失败的事件 | `dead_letter(DeadLetterPolicy::with_topic_name(name)?)` | 把失败消息转发到另一个主题（死信主题），还需有人订阅并处理它。示例见[保存最终处理失败的事件](#保存最终处理失败的事件)。 |
 | 同一客户的消息按顺序处理 | `ordering_policy(OrderingPolicy::PerKey)` | 发布方须为事件设置顺序键，所用实现还须支持此能力；见[保证同一对象的处理顺序](#保证同一对象的处理顺序)。 |
@@ -647,7 +647,7 @@ let subscription = bus.subscribe(request, handler)?;
 
 ### 数据库写入失败后自动重试
 
-客户视图写入偶发超时时，让库自动重试。重试策略类型来自 `qubit-retry`，需要在应用中直接依赖 `qubit-retry = "0.26"`。下面的示例由编译 fixture 校验，确保所用类型与当前 crate 兼容：
+客户视图写入偶发超时时，让库自动重试。重试策略类型来自 `qubit-retry`，需要在应用中直接依赖 `qubit-retry = "^0.27"`。下面的示例由编译 fixture 校验，确保所用类型与当前 crate 兼容：
 
 <!-- event-bus-source: tests/fixtures/documentation_consumer/src/retry_policy.rs -->
 ```rust
@@ -748,9 +748,15 @@ let dead_letter_subscription = bus.subscribe(
 )?;
 ```
 
-内置同步或异步 local 总线有两种完整配置方式。要使用上面的失败订阅和同总线死信读取订阅，同步总线使用 `EventBus::local(LocalEventBusConfig::new())?`，异步总线使用 `AsyncEventBus::local(LocalEventBusConfig::new()).await?`。两者都会保留默认的每订阅和 provider 总投递条数上限，并保持权重预算关闭。local 死信记录只存在于进程内，不是持久存储。
+内置同步或异步 local 总线有两种完整配置方式。要使用上面的失败订阅和同总线死信读取订阅，同步总线使用 `EventBus::local(LocalEventBusConfig::new())?`，异步总线使用 `AsyncEventBus::local(LocalEventBusConfig::new()).await?`。两者都会保留默认的每订阅和 provider 总投递条数上限，并保持权重预算关闭。local 死信记录只存在于进程内，不是持久存储。启用权重预算时的替代方案见[完整的手动失败记录方案](#启用-local-权重预算时的失败记录方案)。
 
-如果应用需要设置 `max_total_outstanding_weight_bytes`，可按下方容量示例在 `LocalEventBusConfig` 上配置预算，并由应用自己的存储管理失败记录。将配置传给 `EventBus::local(local_config)?` 或 `AsyncEventBus::local(local_config).await?`；容量示例展示了普通 `String` 发布需要的估算器。facade 内部同总线转发会根据死信 envelope 新建默认 `PublishRequest`，不会继承原始发布请求的估算器，也不会使用应用另外构造的 `PublishRequest` 上的估算器。因此，启用权重预算时，内置同步和异步 local 都不能自动转发死信。此时应由应用处理失败记录，并在记录保存成功后再确认消息，确认方式见[手动确认](#由处理函数决定何时确认)。
+#### 启用 local 权重预算时的失败记录方案
+
+如果应用需要设置 `max_total_outstanding_weight_bytes`，可按下方容量示例在 `LocalEventBusConfig` 上配置预算，并由应用自己的存储管理失败记录。将配置传给 `EventBus::local(local_config)?` 或 `AsyncEventBus::local(local_config).await?`；容量示例展示了普通 `String` 发布需要的估算器。facade 内部同总线转发会根据死信 envelope 新建默认 `PublishRequest`，不会继承原始发布请求的估算器，也不会使用应用另外构造的 `PublishRequest` 上的估算器。因此，启用权重预算时，内置同步和异步 local 都不能自动转发死信。此时应由应用处理失败记录，并在记录保存成功后再确认消息。
+
+在**同一个** `SubscribeRequest` 上同时设置 `ack_mode(AckMode::Manual)` 和 `retry_policy`。例如，将 `RetryPolicy::builder().max_attempts(3).backoff(BackoffPolicy::fixed(Duration::from_millis(200)))` 配入同一个 `SubscribeOptions`。上面的死信代码块展示了同步调用形式：`bus.subscribe(request, handler)`。启用权重预算时，应将其中的死信动作改为应用自行记录。异步形式先调用 `bus.subscribe(request).await`，再由应用驱动 `subscription.run(handler)`；异步死信读取订阅也需要单独驱动自己的 `run`。
+
+业务副作用和失败记录都以事件 ID 加订阅身份（稳定的 `subscriber_id`）作为幂等键，避免重试重复执行。失败记录提交成功，或幂等查询确认此前已提交后，调用 `ack()`、检查其返回结果并返回 `Ok(())`。若记录写入暂时失败，保留该错误，不调用 ACK，返回 `Err` 让策略重试整个处理函数。三次有界尝试正常耗尽后会 `Reject`，并释放 local 投递及权重预约；`retry_rule` 回调 panic 是单独的 `Requeue` 例外。若还可能出现其他错误，可用 `error_handler` 对临时记录写入错误选择 `Retry`，对其他错误选择适合的终态动作。local 队列、重试和预约只在进程生命周期内；若需跨进程恢复，必须先提交可重放的持久交接，再依赖 local。手动确认的处理契约见[由处理函数决定何时确认](#由处理函数决定何时确认)。
 
 编码传递需要 codec 能从字节重建 `DeadLetterEvent<T>`。公开构造器共享重建后的事件，不会发布消息；reason 应按不可信诊断文本处理。下面 fixture 使用私有示例格式，不是标准 wire 协议。
 
@@ -1125,7 +1131,7 @@ let bus = EventBus::local(local)?;
 
 有效发布有多个 local 目的地时，同步和异步 provider 会按订阅 ID 顺序轮换该 topic 的首个尝试目标，并在末尾回绕；回执中的目的地仍按订阅 ID 升序排列。若有稳定的 N 个目的地、发布串行执行且每个事件至少有一个目的地可接纳，则每个目的地会在 N 次发布内获得一次首试机会；权重受限时，每条声明权重还必须能放入总预算。这不保证跨 topic 或并发发布公平，也不保证完整扇出。容量饱和时，获得可用名额的订阅者可能与旧版本不同。请检查回执中的逐目的地接纳结果，不要把订阅 ID 当作业务优先级。
 
-如果还需要限制应用声明的原生载荷权重，可设置 `max_total_outstanding_weight_bytes`，并为每种具体载荷类型提供 `native_payload_weight` 回调。例如，发布 `String` 时可按 UTF-8 字节长度声明权重，空字符串至少按一个字节计算：
+如果还需要限制应用声明的原生载荷权重，可设置 `max_total_outstanding_weight_bytes`，并为每种具体载荷类型提供 `native_payload_weight` 回调。启用该预算时，应采用应用自行记录失败的方式，而不是内置同总线自动死信；请按[完整的手动失败记录方案](#启用-local-权重预算时的失败记录方案)执行。例如，发布 `String` 时可按 UTF-8 字节长度声明权重，空字符串至少按一个字节计算：
 
 <!-- event-bus-source: tests/fixtures/documentation_consumer/src/local_capacity.rs -->
 ```rust
