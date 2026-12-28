@@ -34,11 +34,12 @@ use crate::util::validated_text::is_valid_topic_name;
 /// weight budget disabled when using facade-managed dead-letter forwarding, or
 /// have the application record failures and acknowledge them itself. Manual
 /// ACK alone does not retry; local follows the default failure path and rejects
-/// the failed copy. An explicit policy retries handler errors; ordinary bounded
-/// exhaustion rejects the local delivery. A panic in a `retry_rule` callback
-/// is a separate `Requeue` exception. Local records and reservations are
-/// process-local. Cross-process recovery requires a replayable persistent
-/// handoff before relying on local. See the user guide's
+/// the failed copy. With a retry policy and no custom `error_handler`, handler
+/// errors are retried by default; ordinary bounded exhaustion rejects the local
+/// delivery. A panic in a `retry_rule` callback is a separate `Requeue`
+/// exception. Local records and reservations are process-local. Cross-process
+/// recovery requires a replayable persistent handoff before relying on local.
+/// See the user guide's
 /// manual failure-recording workflow.
 ///
 /// # Examples
