@@ -256,9 +256,9 @@ impl<T: Send + Sync + 'static> AsyncSubscription<T> {
     /// begun, continue driving shutdown and check its result, then resume
     /// consumption according to the provider's recovery contract. See the
     /// dead-letter guidance in the [English user
-    /// guide](https://github.com/qubit-ltd/rs-event-bus/blob/fc114c6e317c3499caade70c04a9dedcedd019d5/doc/user_guide.md#keep-an-event-that-fails-for-good)
+    /// guide](https://github.com/qubit-ltd/rs-event-bus/blob/bdeed8ab0b4a971ffe72569e6d4471fb71721e2f/doc/user_guide.md#keep-an-event-that-fails-for-good)
     /// and [Chinese user
-    /// guide](https://github.com/qubit-ltd/rs-event-bus/blob/fc114c6e317c3499caade70c04a9dedcedd019d5/doc/user_guide.zh_CN.md#%E4%BF%9D%E5%AD%98%E6%9C%80%E7%BB%88%E5%A4%84%E7%90%86%E5%A4%B1%E8%B4%A5%E7%9A%84%E4%BA%8B%E4%BB%B6).
+    /// guide](https://github.com/qubit-ltd/rs-event-bus/blob/bdeed8ab0b4a971ffe72569e6d4471fb71721e2f/doc/user_guide.zh_CN.md#%E4%BF%9D%E5%AD%98%E6%9C%80%E7%BB%88%E5%A4%84%E7%90%86%E5%A4%B1%E8%B4%A5%E7%9A%84%E4%BA%8B%E4%BB%B6).
     ///
     /// # Panics
     /// Panics if the session lease invariant is violated internally. If SPI

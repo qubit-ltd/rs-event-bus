@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from markdown_headings import heading_titles
 
 ROOT = Path(__file__).resolve().parents[1]
-EXPECTED_SNAPSHOT_SHA = "fc114c6e317c3499caade70c04a9dedcedd019d5"
+EXPECTED_SNAPSHOT_SHA = "bdeed8ab0b4a971ffe72569e6d4471fb71721e2f"
 LOCAL = "examples/local_delivery.rs"
 LIB = "src/lib.rs"
 ASYNC = "tests/fixtures/documentation_consumer/src/bin/async_local.rs"

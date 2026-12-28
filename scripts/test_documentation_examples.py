@@ -45,7 +45,7 @@ FILE_HEADER = (
     "//    Licensed under the Apache License, Version 2.0.\n"
     "// =============================================================================\n"
 )
-DOC_SHA = "fc114c6e317c3499caade70c04a9dedcedd019d5"
+DOC_SHA = "bdeed8ab0b4a971ffe72569e6d4471fb71721e2f"
 DOC_LINKS = (
     ("User guide", "doc/user_guide.md"),
     ("用户指南", "doc/user_guide.zh_CN.md"),
