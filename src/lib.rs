@@ -103,10 +103,10 @@
 //! content commit, then run `./scripts/check-documentation.sh` to verify the
 //! local snapshot, method anchors, and documentation script tests.
 //!
-//! - [User guide](https://github.com/qubit-ltd/rs-event-bus/blob/bdeed8ab0b4a971ffe72569e6d4471fb71721e2f/doc/user_guide.md)
-//! - [用户指南](https://github.com/qubit-ltd/rs-event-bus/blob/bdeed8ab0b4a971ffe72569e6d4471fb71721e2f/doc/user_guide.zh_CN.md)
-//! - [Design](https://github.com/qubit-ltd/rs-event-bus/blob/bdeed8ab0b4a971ffe72569e6d4471fb71721e2f/doc/design.md)
-//! - [设计文档](https://github.com/qubit-ltd/rs-event-bus/blob/bdeed8ab0b4a971ffe72569e6d4471fb71721e2f/doc/design.zh_CN.md)
+//! - [User guide](https://github.com/qubit-ltd/rs-event-bus/blob/c61ad50c44fa78e7f2edfe5710540f89d30c42e2/doc/user_guide.md)
+//! - [用户指南](https://github.com/qubit-ltd/rs-event-bus/blob/c61ad50c44fa78e7f2edfe5710540f89d30c42e2/doc/user_guide.zh_CN.md)
+//! - [Design](https://github.com/qubit-ltd/rs-event-bus/blob/c61ad50c44fa78e7f2edfe5710540f89d30c42e2/doc/design.md)
+//! - [设计文档](https://github.com/qubit-ltd/rs-event-bus/blob/c61ad50c44fa78e7f2edfe5710540f89d30c42e2/doc/design.zh_CN.md)
 
 #![deny(missing_docs)]
 pub use error::CapabilityError;
