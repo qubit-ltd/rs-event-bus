@@ -10,8 +10,8 @@ publish = false
 qubit-atomic = { version = "^0.19" }
 
 [dependencies]
-qubit-event-bus = { path = "../../..", version = "^0.22" }
+qubit-event-bus = { path = "../../.."}
 qubit-retry = "^0.27"
-qubit-id = { version = "^0.8", path = "../../../../rs-id" }
+qubit-id = { version = "^0.8" }
 qubit-spi = "^0.15"
 tokio = { version = "1.53", features = ["rt", "macros", "sync", "time"] }

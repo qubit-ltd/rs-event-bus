@@ -44,7 +44,7 @@ thiserror = "^2.0"
 
 qubit-atomic = "^0.19"
 qubit-clock = "^0.14"
-qubit-id = { version = "^0.8", features = ["uuid"] , path = "../rs-id" }
+qubit-id = { version = "^0.8", features = ["uuid"] }
 qubit-retry = { version = "^0.27", features = ["worker", "async"] }
 qubit-spi = "^0.15"
 
