@@ -20,7 +20,8 @@ concurrency:
 jobs:
   rust-ci:
     with:
-      verify-os: '["ubuntu-latest", "macos-15"]'
+      # Use the Intel runner pool while GitHub's macOS ARM64 pool is capacity-constrained.
+      verify-os: '["ubuntu-latest", "macos-15-intel"]'
       verify-extra-script: |
         if [[ "$RUNNER_OS" == "macOS" ]]; then
           cargo test --test large_timeout_tests
