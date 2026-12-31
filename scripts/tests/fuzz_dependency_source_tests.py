@@ -126,7 +126,7 @@ class ManifestTests(unittest.TestCase):
 class CliTests(unittest.TestCase):
     def test_subprocess_arguments_cwd_and_space_path(self):
         with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary) / "project with spaces"
+            root = Path(temporary).resolve() / "project with spaces"
             (root / "fuzz").mkdir(parents=True)
             (root / "fuzz" / "Cargo.toml").write_text(
                 '[package]\nname = "fuzz"\nversion = "0.0.0"\n'
