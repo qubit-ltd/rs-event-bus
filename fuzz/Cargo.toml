@@ -9,9 +9,9 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "^0.4"
-qubit-event-bus = { path = ".."}
-qubit-clock = "^0.14"
-qubit-id = { version = "^0.8", features = ["uuid"] }
+qubit-event-bus = { path = ".." }
+qubit-clock = "^0.15"
+qubit-id = { version = "^0.9", features = ["uuid"] }
 
 [[bin]]
 name = "transport_envelope"

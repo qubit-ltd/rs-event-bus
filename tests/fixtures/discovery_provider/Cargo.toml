@@ -8,4 +8,4 @@ publish = false
 
 [dependencies]
 qubit-event-bus = { features = ["discovery"] , path = "../../.."}
-qubit-spi = { version = "^0.15", features = ["inventory"] }
+qubit-spi = { version = "^0.16", features = ["inventory"] }

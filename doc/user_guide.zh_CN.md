@@ -2,7 +2,7 @@
 
 [中文 README](../README.zh_CN.md) · [English user guide](user_guide.md) · [API 文档](https://docs.rs/qubit-event-bus)
 
-本文适用于 `qubit-event-bus` 0.22.x 系列，要求 Rust 1.100.1 或更高版本。它面向在 Rust 应用中需要让多个模块响应同一业务事件的开发者；编写底层传递实现的开发者只需查阅[自己开发一种传递实现](#自己开发一种传递实现)。读到[检查发布结果](#检查发布结果)，就能在项目中接入内置的进程内事件总线；后面章节供你按需查阅消息元数据、顺序保证、失败处理、配置、异步用法和第三方实现。
+本文适用于 `qubit-event-bus` 0.23.x 系列，要求 Rust 1.100.1 或更高版本。它面向在 Rust 应用中需要让多个模块响应同一业务事件的开发者；编写底层传递实现的开发者只需查阅[自己开发一种传递实现](#自己开发一种传递实现)。读到[检查发布结果](#检查发布结果)，就能在项目中接入内置的进程内事件总线；后面章节供你按需查阅消息元数据、顺序保证、失败处理、配置、异步用法和第三方实现。
 
 ### Rust 版本与原子依赖
 
@@ -120,7 +120,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ```toml
 [dependencies]
-qubit-event-bus = "^0.22"
+qubit-event-bus = "^0.23"
 ```
 
 下面沿用前面的订单场景。订单、审计、客户视图分属应用的不同模块，数据库访问对象由应用注入；`OrderRepository`、`AuditStore` 和 `CustomerViewStore` 代表应用连接实际存储的接口。接入分三步：定义共用的事件，在启动时注册两个订阅模块，在订单事务提交后发布事件。
@@ -1341,7 +1341,7 @@ let bus = AsyncEventBusRegistry::with_local()?.create(&config).await?;
 有些第三方 crate 支持自动登记。它在程序链接时把自己的定义放入一个目录，这项机制叫 `discovery`（发现）。这种情况下，应用启用 feature，并确保该 crate 被链接：
 
 ```toml
-qubit-event-bus = { version = "^0.22", features = ["discovery"] }
+qubit-event-bus = { version = "^0.23", features = ["discovery"] }
 qubit-spi = "0.14"
 # 再加入所选 provider crate 的实际包名和版本。
 ```
@@ -1371,7 +1371,7 @@ let bus = registry.create(&EventBusConfig::default())?;
 
 以下是同步和异步 provider 实际返回的 `EventBusCapabilities`：
 
-| 能力 | local（core 0.22） | Redis Streams（provider 0.7） |
+| 能力 | local（core 0.23） | Redis Streams（provider 0.7） |
 | --- | --- | --- |
 | `payload_modes` | `Native` | `Encoded`，须注册 codec |
 | `durability` | `Ephemeral` | `Durable` |

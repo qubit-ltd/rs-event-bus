@@ -11,7 +11,7 @@ qubit-atomic = { version = "^0.19" }
 
 [dependencies]
 qubit-event-bus = { path = "../../.."}
-qubit-retry = "^0.27"
-qubit-id = { version = "^0.8" }
-qubit-spi = "^0.15"
+qubit-retry = "^0.28"
+qubit-id = { version = "^0.9" }
+qubit-spi = "^0.16"
 tokio = { version = "1.53", features = ["rt", "macros", "sync", "time"] }

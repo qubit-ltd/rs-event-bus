@@ -2,7 +2,7 @@
 
 [Chinese user guide](user_guide.zh_CN.md) · [README](../README.md) · [API reference](https://docs.rs/qubit-event-bus)
 
-This guide covers the `qubit-event-bus` 0.22.x series on Rust 1.100.1 or later. It is for Rust application developers who need several modules to react to one business event. Developers who write a transport implementation only need [Write a transport yourself](#write-a-transport-yourself). Reading through [Check the publication result](#check-the-publication-result) is enough to integrate the built-in in-process bus. Later sections cover message metadata, ordering, failure handling, configuration, async use, and third-party implementations.
+This guide covers the `qubit-event-bus` 0.23.x series on Rust 1.100.1 or later. It is for Rust application developers who need several modules to react to one business event. Developers who write a transport implementation only need [Write a transport yourself](#write-a-transport-yourself). Reading through [Check the publication result](#check-the-publication-result) is enough to integrate the built-in in-process bus. Later sections cover message metadata, ordering, failure handling, configuration, async use, and third-party implementations.
 
 ### Rust version and atomic dependency
 
@@ -120,7 +120,7 @@ Add the dependency:
 
 ```toml
 [dependencies]
-qubit-event-bus = "^0.22"
+qubit-event-bus = "^0.23"
 ```
 
 The order, audit, and customer-view modules are separate parts of the application. The application injects its database access objects. `OrderRepository`, `AuditStore`, and `CustomerViewStore` stand for the interfaces that talk to real storage. Integration has three steps: define the shared event, register both subscribers at startup, and publish after the order transaction commits.
@@ -1341,7 +1341,7 @@ Suppose a crate connects to a message server. Add that crate as a dependency, th
 Some third-party crates register themselves. At link time the crate places its definition in a catalog. That mechanism is `discovery`. Enable the feature and make sure the crate is linked:
 
 ```toml
-qubit-event-bus = { version = "^0.22", features = ["discovery"] }
+qubit-event-bus = { version = "^0.23", features = ["discovery"] }
 qubit-spi = "0.14"
 # Also add the chosen provider crate's real package name and version.
 ```
@@ -1371,7 +1371,7 @@ After creating a bus, compare its declared capabilities with `RequiredCapabiliti
 
 These are the actual `EventBusCapabilities` values for both sync and async providers:
 
-| Capability | local (core 0.22) | Redis Streams (provider 0.7) |
+| Capability | local (core 0.23) | Redis Streams (provider 0.7) |
 | --- | --- | --- |
 | `payload_modes` | `Native` | `Encoded` (register a codec) |
 | `durability` | `Ephemeral` | `Durable` |

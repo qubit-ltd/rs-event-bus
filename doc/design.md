@@ -1,6 +1,6 @@
-# Qubit Event Bus Design (0.22.x)
+# Qubit Event Bus Design (0.23.x)
 
-> This document describes the `qubit-event-bus` 0.22.x series as implemented.
+> This document describes the `qubit-event-bus` 0.23.x series as implemented.
 > When the document and the code disagree, the code wins; please update this document.
 > 中文版：[design.zh_CN.md](design.zh_CN.md).
 >
@@ -230,7 +230,7 @@ facade. `local` does not know about any layer above the registry.
 
 ### 2.3 Crate metadata, features, and dependencies
 
-- Package `qubit-event-bus` version `0.22.0`, edition 2024, current toolchain and `rust-version = 1.100.1` (from `rust-toolchain.toml` and `Cargo.toml`).
+- Package `qubit-event-bus` version `0.23.0`, edition 2024, current toolchain and `rust-version = 1.100.1` (from `rust-toolchain.toml` and `Cargo.toml`).
 - Features:
   - `discovery = ["qubit-spi/inventory"]` enables inventory-driven provider
     registration (see §6.4).
@@ -2193,7 +2193,7 @@ structure should depend on `qubit-retry` directly; core does not re-export it.
 
 ---
 
-*This document is maintained with `qubit-event-bus` 0.22.x. A change to facade or SPI behavior should update the matching section here and in the [Chinese document](design.zh_CN.md).*
+*This document is maintained with `qubit-event-bus` 0.23.x. A change to facade or SPI behavior should update the matching section here and in the [Chinese document](design.zh_CN.md).*
 
 ## Provider specification compile probe
 

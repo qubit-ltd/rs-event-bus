@@ -7,6 +7,6 @@ publish = false
 
 [dependencies]
 qubit-event-bus = { path = "../.."}
-qubit-operation = "^0.4"
+qubit-operation = "^0.5"
 
 [workspace]

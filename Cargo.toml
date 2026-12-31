@@ -1,6 +1,6 @@
 [package]
 name = "qubit-event-bus"
-version = "0.22.1"
+version = "0.23.0"
 edition = "2024"
 rust-version = "1.100.1"
 authors = ["Haixing Hu <starfish.hu@gmail.com>"]
@@ -43,10 +43,10 @@ conformance = []
 thiserror = "^2.0"
 
 qubit-atomic = "^0.19"
-qubit-clock = "^0.14"
-qubit-id = { version = "^0.8", features = ["uuid"] }
-qubit-retry = { version = "^0.27", features = ["worker", "async"] }
-qubit-spi = "^0.15"
+qubit-clock = "^0.15"
+qubit-id = { version = "^0.9", features = ["uuid"] }
+qubit-retry = { version = "^0.28", features = ["worker", "async"] }
+qubit-spi = "^0.16"
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(coverage)', 'cfg(loom)'] }

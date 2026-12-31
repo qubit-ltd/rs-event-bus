@@ -1,6 +1,6 @@
-# Qubit Event Bus 设计文档（0.22.x）
+# Qubit Event Bus 设计文档（0.23.x）
 
-> 本文档以 `qubit-event-bus` 0.22.x 系列的实际源码为准。
+> 本文档以 `qubit-event-bus` 0.23.x 系列的实际源码为准。
 > 如果文档与代码出现分歧，以代码为准，并请修订本文档。
 > 英文版：[design.md](design.md)。
 >
@@ -202,7 +202,7 @@ payload。该异常路径可能泄漏二次 payload 持有的资源，泄漏量�
 
 ### 2.3 crate 元数据、feature 与外部依赖
 
-- 包名 `qubit-event-bus`，当前版本 `0.22.0`，edition 2024；当前工具链和 `rust-version` 均为 `1.100.1`（依据 `rust-toolchain.toml` 与 `Cargo.toml`）。
+- 包名 `qubit-event-bus`，当前版本 `0.23.0`，edition 2024；当前工具链和 `rust-version` 均为 `1.100.1`（依据 `rust-toolchain.toml` 与 `Cargo.toml`）。
 - features：
   - `discovery = ["qubit-spi/inventory"]`：启用 `inventory` 驱动的 provider
     自动登记（见 §6.4）。
@@ -1918,7 +1918,7 @@ SPI 输入结构使用私有字段、构造函数和访问器，避免新增字�
 
 ---
 
-*本文档随 `qubit-event-bus` 0.22.x 维护；修改 facade/SPI 行为时应同时更新本文档与 [英文版](design.md) 的对应章节。*
+*本文档随 `qubit-event-bus` 0.23.x 维护；修改 facade/SPI 行为时应同时更新本文档与 [英文版](design.md) 的对应章节。*
 
 ## Provider specification compile probe
 
